@@ -5,7 +5,8 @@ canvas { display: block; width: 100vw; height: 100vh; }
   overflow: auto; background: rgba(12, 14, 20, 0.82); border: 1px solid #2a2f3a; border-radius: 6px;
   padding: 8px 10px; backdrop-filter: blur(4px); }
 #panel.hidden { display: none; }
-header { display: flex; justify-content: space-between; margin-bottom: 4px; }
+header { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; }
+#scene { width: auto; }
 .ok { color: #7fd38a; } .bad { color: #e07a6a; } .warn { color: #e0c06a; }
 #song { color: #8a93a5; margin-bottom: 6px; }
 table { width: 100%; border-collapse: collapse; }
