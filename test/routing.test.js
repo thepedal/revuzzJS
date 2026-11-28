@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Router as BaseRouter } from '../public/routing.js';
 import { routes as shaderRoutes } from '../public/scenes/shader.js';
 import { routes as tunnelRoutes } from '../public/scenes/tunnel.js';
+import { routes as terrainRoutes, BAND_GAIN } from '../public/scenes/terrain.js';
 
 // The shader scene, as before scenes existed.
 class Router extends BaseRouter { constructor(saved) { super(shaderRoutes, saved); } }
@@ -112,4 +113,31 @@ test('an auto-routed target moves up to a better source that arrives later', () 
   r.setSource('FLASH', '/rebuzz/song/beat');      // a choice the user made stays put
   feed(r, [['/rebuzz/tap/other/onset', 1]]);
   assert.equal(r.route.FLASH.src, '/rebuzz/song/beat');
+});
+
+test('terrain auto-routes each band to its own height target, rms to SHAKE and bar to TRAVEL', () => {
+  const r = new BaseRouter(terrainRoutes);
+  feed(r, REAL);
+  const src = Object.fromEntries(Object.entries(r.route).map(([k, v]) => [k, v.src]));
+  assert.deepEqual(src, {
+    TRAVEL: '/rebuzz/song/bar', SHAKE: '/rebuzz/tap/pedalosc/rms', FLASH: '/rebuzz/tap/pedalosc/onset',
+    HUE: '/rebuzz/param/pedalfm/lfo_mod',
+    ...Object.fromEntries([0, 1, 2, 3, 4, 5, 6, 7].map((b) => [`B${b}`, `/rebuzz/tap/pedalosc/band${b}`])) });
+  assert.equal(r.route.B0.gain, BAND_GAIN);
+  assert.ok(BAND_GAIN > 1.5);                     // real bands are small; the terrain needs more lift
+  assert.equal(r.route.SHAKE.gain, 3.5);
+  assert.ok(terrainRoutes.raw.includes('TRAVEL'));
+});
+
+test('terrain with Bands = 6 (the 12 sources in the real session) leaves B6 and B7 unrouted, and a param can drive one', () => {
+  const r = new BaseRouter(terrainRoutes);
+  feed(r, REAL.filter(([a]) => !/band[67]$/.test(a)));
+  assert.equal(r.sources.length, 12);
+  assert.equal(r.route.B6.src, null);
+  assert.equal(r.route.B7.src, null);
+  feed(r, [['/rebuzz/tap/t/band0', 0.1], ['/rebuzz/tap/t/band1', 0.1]]);
+  assert.equal(r.route.B1.src, '/rebuzz/tap/pedalosc/band1');   // first tap keeps them
+  r.setSource('B7', '/rebuzz/param/pedalfm/lfo_mod');
+  r.smooth = false;
+  assert.ok(Math.abs(r.step().B7 - 0.5) < 1e-6);
 });

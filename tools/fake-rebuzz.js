@@ -2,7 +2,7 @@
 // and Pedal OSC Data (transport plus two params), byte-for-byte in the same format as
 // OscEncoder.cs, at ~125 bundles/s each. Lets you work on visuals without ReBuzz running.
 //
-//   node tools/fake-rebuzz.js [--host 127.0.0.1] [--port 9000] [--bpm 128]
+//   node tools/fake-rebuzz.js [--host 127.0.0.1] [--port 9000] [--bpm 128] [--bands 8]
 
 import dgram from 'node:dgram';
 
@@ -13,6 +13,7 @@ function arg(name, def) {
 const HOST = arg('host', '127.0.0.1');
 const PORT = Number(arg('port', 9000));
 const BPM = Number(arg('bpm', 128));
+const BANDS = Math.max(0, Math.min(8, Number(arg('bands', 8))));   // like Pedal OSC's Bands parameter
 
 function oscString(s) {
   const n = Buffer.byteLength(s);
@@ -51,7 +52,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 
     const tap = [['/rebuzz/v', 2], ['/rebuzz/tap/master/rms', rms],
                  ['/rebuzz/tap/master/peak', Math.min(1, rms * 2.5)]];
-    for (let b = 0; b < 8; b++) {
+    for (let b = 0; b < BANDS; b++) {
       const v = b < 2 ? 0.7 * kick : 0.15 + 0.1 * Math.sin(t * (1 + b) + b) + (b === 6 ? 0.3 * ((beats * 2) % 1 < 0.1) : 0);
       tap.push([`/rebuzz/tap/master/band${b}`, Math.max(0, Math.min(1, v))]);
     }
