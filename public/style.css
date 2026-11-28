@@ -1,0 +1,31 @@
+html, body { margin: 0; height: 100%; background: #000; overflow: hidden;
+  font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #cdd3de; }
+canvas { display: block; width: 100vw; height: 100vh; }
+#panel { position: fixed; top: 10px; left: 10px; width: 380px; max-height: calc(100vh - 20px);
+  overflow: auto; background: rgba(12, 14, 20, 0.82); border: 1px solid #2a2f3a; border-radius: 6px;
+  padding: 8px 10px; backdrop-filter: blur(4px); }
+#panel.hidden { display: none; }
+header { display: flex; justify-content: space-between; margin-bottom: 4px; }
+.ok { color: #7fd38a; } .bad { color: #e07a6a; } .warn { color: #e0c06a; }
+#song { color: #8a93a5; margin-bottom: 6px; }
+table { width: 100%; border-collapse: collapse; }
+td { padding: 2px 3px; vertical-align: middle; }
+tr.sel td:first-child { color: #ffd873; }
+tr.sel { background: rgba(255, 216, 115, 0.07); }
+tr.unrouted .bar i { background: #3a3f4a; }
+td.name { width: 70px; white-space: nowrap; cursor: pointer; }
+.bar { width: 70px; height: 8px; background: #1a1d24; position: relative; }
+.bar i { position: absolute; left: 0; top: 0; bottom: 0; background: #8c9ab3; }
+tr.sel .bar i { background: #ffd873; }
+select { width: 150px; background: #151820; color: inherit; border: 1px solid #2a2f3a; font: inherit; }
+td.gain { width: 40px; text-align: right; cursor: ns-resize; user-select: none; }
+button { background: #1b1f29; color: inherit; border: 1px solid #2a2f3a; border-radius: 3px; font: inherit;
+  cursor: pointer; padding: 0 5px; }
+.row { display: flex; justify-content: space-between; margin: 6px 0; }
+details { margin-top: 4px; }
+#sources { list-style: none; padding: 0; margin: 4px 0; max-height: 220px; overflow: auto; }
+#sources li { display: flex; justify-content: space-between; gap: 6px; white-space: nowrap; }
+#sources li span:first-child { overflow: hidden; text-overflow: ellipsis; }
+#sources li.used span:first-child { color: #ffd873; }
+footer { color: #6c7486; margin-top: 6px; }
+kbd { border: 1px solid #3a3f4a; border-radius: 2px; padding: 0 3px; font: inherit; color: #aab2c2; }
