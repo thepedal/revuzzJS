@@ -35,7 +35,8 @@ npm start                 # OSC in on udp 0.0.0.0:9000, page on http://localhost
 Open http://localhost:8080/ and press play in ReBuzz. Addresses appear in the panel as they arrive.
 
 Without ReBuzz, run `npm run fake` in a second terminal. It sends the same bundles as both machines:
-a tap named `master` at 128 bpm, plus `filter/cutoff` and `filter/resonance` params.
+a tap named `master` at 128 bpm, plus `filter/cutoff` and `filter/resonance` params. `--bands 6`
+sends only the first six bands, like a tap with **Bands** set to 6.
 
 Options: `node bridge.js --osc-port 9001 --http-port 8081 --osc-host 0.0.0.0`. To change the OSC
 port, set **Port +** on both machines to match (9000 + offset). The bridge holds UDP 9000, so stop
@@ -86,11 +87,11 @@ values for its place in the group. Every downbeat ring is a little brighter.
 | SHAKE | camera shake (grows with the square of the value) | first tap `rms` (gain ×3.5) |
 | FLASH | brightens the wireframe and the sun | tap `onset`, else `song/beat` |
 | HUE | shifts the palette | first exported param |
-| B0–B7 | height of each band's strip, B0 in the centre out to B7 at the edges | tap `band0`–`band7` (gain ×1.5) |
+| B0–B7 | height of each band's strip, B0 in the centre out to B7 at the edges | tap `band0`–`band7` (gain ×4) |
 
-Heights are blended between neighbouring bands across the width. A band the tap doesn't send
-(Bands < 8) stays flat until you route something to it, and any source works, so a param can raise
-a ridge too. The scene has twelve targets: keys `1`–`9` select the first nine, and you click a
+Heights are blended between neighbouring bands across the width. Only routed bands are used, and
+they are stretched across the full width, so a tap with **Bands** below 8 (or a band you clear)
+leaves no flat strip at the edges. Any source works on a band, so a param can raise a ridge too. The scene has twelve targets: keys `1`–`9` select the first nine, and you click a
 target's name for B5–B7.
 
 Pick any source per target from its dropdown. Scroll on the gain value to adjust it. Routing,
