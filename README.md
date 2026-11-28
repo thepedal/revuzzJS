@@ -4,15 +4,19 @@ three.js visuals in the browser, driven live by ReBuzz over OSC. It receives the
 stream from [Pedal OSC](https://github.com/thepedal/pedal-osc) (audio taps) and
 [Pedal OSC Data](https://github.com/thepedal/pedal-osc-data) (transport and machine parameters).
 
-There are two scenes. Press `N` (or pick from the dropdown in the panel) to switch.
+There are three scenes. Press `N` (or pick from the dropdown in the panel) to switch.
 
 - **shader**: a port of `pedal-osc/receiver/shader.py`, with the same six routable targets, the same
   auto-routing and the same keys, and a routing panel in the page instead of console output.
 - **ring tunnel**: a flight through a winding tunnel of hexagonal rings. Bar phase moves the camera
   one ring per beat, onsets flash, and the low, mid and high bands light the rings.
+- **spectrum terrain**: a wireframe landscape built from the eight bands. Each new row is a snapshot of
+  the spectrum, mirrored so the lows rise in the middle and the highs along the edges, and the rows
+  scroll toward you four per beat. `rms` shakes the camera.
 
 ![Routing panel over the shader](docs/screenshot.png)
 ![Ring tunnel](docs/tunnel.png)
+![Spectrum terrain](docs/terrain.png)
 
 ```
 ReBuzz machines --OSC/UDP :9000--> bridge.js --WebSocket /osc--> browser (three.js)
@@ -74,14 +78,29 @@ replaces `song/beat` on FLASH, for example). A target you chose by hand stays pu
 The rings run low to high in groups of eight, so each ring's brightness blends the LOW, MID and HIGH
 values for its place in the group. Every downbeat ring is a little brighter.
 
+### spectrum terrain
+
+| Target | Effect | Default source |
+|---|---|---|
+| TRAVEL | scroll position (four rows per beat) | `song/bar` (not smoothed; scrolls at a steady pace when unrouted) |
+| SHAKE | camera shake (grows with the square of the value) | first tap `rms` (gain ×3.5) |
+| FLASH | brightens the wireframe and the sun | tap `onset`, else `song/beat` |
+| HUE | shifts the palette | first exported param |
+| B0–B7 | height of each band's strip, B0 in the centre out to B7 at the edges | tap `band0`–`band7` (gain ×1.5) |
+
+Heights are blended between neighbouring bands across the width. A band the tap doesn't send
+(Bands < 8) stays flat until you route something to it, and any source works, so a param can raise
+a ridge too. The scene has twelve targets: keys `1`–`9` select the first nine, and you click a
+target's name for B5–B7.
+
 Pick any source per target from its dropdown. Scroll on the gain value to adjust it. Routing,
 gains and smoothing are saved in the browser (localStorage). A saved source that isn't on the
 wire yet shows as "(waiting)" and lights up when it arrives. **auto-route** forgets the saved routing.
 
 | Key | Action |
 |---|---|
-| `N` / `Shift+N` | next / previous scene (also `#tunnel` or `#shader` in the URL) |
-| `1`–`8` | select target (as many as the scene has) |
+| `N` / `Shift+N` | next / previous scene (also `#shader`, `#tunnel` or `#terrain` in the URL) |
+| `1`–`9` | select target (as many as the scene has; click the name for targets past 9) |
 | `[` `]` | cycle that target's source |
 | `+` `-` | that target's gain |
 | `0` | clear target |

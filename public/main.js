@@ -3,6 +3,7 @@ import { decodePacket } from './osc.js';
 import { Router, SONG, short } from './routing.js';
 import * as shader from './scenes/shader.js';
 import * as tunnel from './scenes/tunnel.js';
+import * as terrain from './scenes/terrain.js';
 
 // ---- scenes -------------------------------------------------------------------------------
 // To add a scene: write public/scenes/<id>.js exporting `routes` and `create(renderer)`
@@ -10,6 +11,7 @@ import * as tunnel from './scenes/tunnel.js';
 const SCENES = [
   { id: 'shader', name: 'shader', mod: shader, store: 'revuzzjs.routing.v1', marksStale: true },
   { id: 'tunnel', name: 'ring tunnel', mod: tunnel, store: 'revuzzjs.routing.tunnel.v1' },
+  { id: 'terrain', name: 'spectrum terrain', mod: terrain, store: 'revuzzjs.routing.terrain.v1' },
 ];
 const SCENE_STORE = 'revuzzjs.scene';
 
@@ -122,7 +124,7 @@ function buildRoutes() {
     $routes.appendChild(tr);
     rows[t] = { tr, bar: tr.querySelector('.bar i'), gain };
   });
-  $keys.textContent = router.targets.length;
+  $keys.textContent = Math.min(9, router.targets.length);   // later targets: click the name
   $sources.replaceChildren(...router.sources.map((a) => {
     const li = document.createElement('li');
     li.innerHTML = `<span title="${a}"></span><span></span>`;

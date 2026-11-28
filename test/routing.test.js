@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Router as BaseRouter } from '../public/routing.js';
 import { routes as shaderRoutes } from '../public/scenes/shader.js';
 import { routes as tunnelRoutes } from '../public/scenes/tunnel.js';
+import { routes as terrainRoutes } from '../public/scenes/terrain.js';
 
 // The shader scene, as before scenes existed.
 class Router extends BaseRouter { constructor(saved) { super(shaderRoutes, saved); } }
@@ -112,4 +113,27 @@ test('an auto-routed target moves up to a better source that arrives later', () 
   r.setSource('FLASH', '/rebuzz/song/beat');      // a choice the user made stays put
   feed(r, [['/rebuzz/tap/other/onset', 1]]);
   assert.equal(r.route.FLASH.src, '/rebuzz/song/beat');
+});
+
+test('terrain auto-routes each band to its own height target, rms to SHAKE and bar to TRAVEL', () => {
+  const r = new BaseRouter(terrainRoutes);
+  feed(r, REAL);
+  const src = Object.fromEntries(Object.entries(r.route).map(([k, v]) => [k, v.src]));
+  assert.deepEqual(src, {
+    TRAVEL: '/rebuzz/song/bar', SHAKE: '/rebuzz/tap/pedalosc/rms', FLASH: '/rebuzz/tap/pedalosc/onset',
+    HUE: '/rebuzz/param/pedalfm/lfo_mod',
+    ...Object.fromEntries([0, 1, 2, 3, 4, 5, 6, 7].map((b) => [`B${b}`, `/rebuzz/tap/pedalosc/band${b}`])) });
+  assert.equal(r.route.B0.gain, 1.5);
+  assert.equal(r.route.SHAKE.gain, 3.5);
+  assert.ok(terrainRoutes.raw.includes('TRAVEL'));
+});
+
+test('terrain leaves missing bands unrouted when Bands < 8, and a param can drive a band', () => {
+  const r = new BaseRouter(terrainRoutes);
+  feed(r, [['/rebuzz/tap/t/band0', 0.1], ['/rebuzz/tap/t/band1', 0.1], ['/rebuzz/param/pedalfm/lfo_mod', 0.5]]);
+  assert.equal(r.route.B1.src, '/rebuzz/tap/t/band1');
+  assert.equal(r.route.B5.src, null);
+  r.setSource('B5', '/rebuzz/param/pedalfm/lfo_mod');
+  r.smooth = false;
+  assert.ok(Math.abs(r.step().B5 - 0.5) < 1e-6);
 });
