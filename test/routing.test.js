@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Router } from '../public/routing.js';
+import { Router as BaseRouter } from '../public/routing.js';
+import { routes as shaderRoutes } from '../public/scenes/shader.js';
+import { routes as tunnelRoutes } from '../public/scenes/tunnel.js';
+
+// The shader scene, as before scenes existed.
+class Router extends BaseRouter { constructor(saved) { super(shaderRoutes, saved); } }
 
 const feed = (r, pairs) => pairs.forEach(([a, v]) => r.onMessage(a, [v], performance.now()));
 
@@ -49,4 +54,62 @@ test('step() clamps and applies gain', () => {
   assert.ok(Math.abs(out.BRIGHT - 0.7) < 1e-6);
   feed(r, [['/rebuzz/tap/master/rms', 0.9]]);
   assert.equal(r.step().BRIGHT, 1);
+});
+
+// The tap and params from a real session: one Pedal OSC named "pedalosc" with all bands and
+// onset on, and Pedal OSC Data exporting PedalFM's lfo_mod.
+const REAL = [['/rebuzz/v', 2], ['/rebuzz/tap/pedalosc/rms', 0.2], ['/rebuzz/tap/pedalosc/peak', 0.4],
+  ...[0, 1, 2, 3, 4, 5, 6, 7].map((b) => [`/rebuzz/tap/pedalosc/band${b}`, 0.3]),
+  ['/rebuzz/tap/pedalosc/onset', 1], ['/rebuzz/song/beat', 0.1], ['/rebuzz/song/bar', 0.3],
+  ['/rebuzz/song/bpm', 156], ['/rebuzz/song/playing', 1], ['/rebuzz/song/beatsperbar', 4],
+  ['/rebuzz/param/pedalfm/lfo_mod', 0.5]];
+
+test('tunnel auto-routes bar to TRAVEL, onset to FLASH and bands to LOW/MID/HIGH', () => {
+  const r = new BaseRouter(tunnelRoutes);
+  feed(r, REAL);
+  const src = Object.fromEntries(Object.entries(r.route).map(([k, v]) => [k, v.src]));
+  assert.deepEqual(src, {
+    TRAVEL: '/rebuzz/song/bar', FLASH: '/rebuzz/tap/pedalosc/onset', PULSE: '/rebuzz/tap/pedalosc/rms',
+    HUE: '/rebuzz/param/pedalfm/lfo_mod', SPIN: null,
+    LOW: '/rebuzz/tap/pedalosc/band1', MID: '/rebuzz/tap/pedalosc/band3', HIGH: '/rebuzz/tap/pedalosc/band6' });
+  assert.equal(r.route.LOW.gain, 1.5);
+  assert.equal(r.route.PULSE.gain, 3.5);
+  assert.equal(r.route.TRAVEL.gain, 1);
+});
+
+test('tunnel falls back to the bands a tap has when Bands < 8', () => {
+  const r = new BaseRouter(tunnelRoutes);
+  feed(r, [['/rebuzz/tap/t/band0', 0.1], ['/rebuzz/tap/t/band2', 0.1], ['/rebuzz/tap/t/band5', 0.1]]);
+  assert.equal(r.route.LOW.src, '/rebuzz/tap/t/band0');
+  assert.equal(r.route.MID.src, '/rebuzz/tap/t/band2');
+  assert.equal(r.route.HIGH.src, '/rebuzz/tap/t/band5');
+});
+
+test('TRAVEL is never smoothed, so a wrapping bar phase does not sweep backwards', () => {
+  const r = new BaseRouter(tunnelRoutes);
+  feed(r, [['/rebuzz/song/bar', 0.98], ['/rebuzz/tap/x/rms', 0.2]]);
+  r.step();
+  feed(r, [['/rebuzz/song/bar', 0.01]]);
+  const out = r.step();
+  assert.ok(Math.abs(out.TRAVEL - 0.01) < 1e-6);
+  assert.ok(r.smooth && out.PULSE < 0.7);       // other targets still ease
+});
+
+test('each scene keeps its own routing', () => {
+  const a = new Router(), b = new BaseRouter(tunnelRoutes);
+  feed(a, REAL); feed(b, REAL);
+  a.setSource('HUE', null);
+  assert.equal(b.route.HUE.src, '/rebuzz/param/pedalfm/lfo_mod');
+  assert.deepEqual(Object.keys(b.save().route), tunnelRoutes.targets);
+});
+
+test('an auto-routed target moves up to a better source that arrives later', () => {
+  const r = new Router();
+  feed(r, [['/rebuzz/song/beat', 0.1]]);
+  assert.equal(r.route.FLASH.src, '/rebuzz/song/beat');
+  feed(r, [['/rebuzz/tap/master/onset', 1]]);
+  assert.equal(r.route.FLASH.src, '/rebuzz/tap/master/onset');
+  r.setSource('FLASH', '/rebuzz/song/beat');      // a choice the user made stays put
+  feed(r, [['/rebuzz/tap/other/onset', 1]]);
+  assert.equal(r.route.FLASH.src, '/rebuzz/song/beat');
 });

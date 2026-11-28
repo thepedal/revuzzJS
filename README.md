@@ -4,11 +4,15 @@ three.js visuals in the browser, driven live by ReBuzz over OSC. It receives the
 stream from [Pedal OSC](https://github.com/thepedal/pedal-osc) (audio taps) and
 [Pedal OSC Data](https://github.com/thepedal/pedal-osc-data) (transport and machine parameters).
 
-The first scene is a port of `pedal-osc/receiver/shader.py`. It has the same six routable
-targets, the same auto-routing and the same keys, with a routing panel in the page instead of
-console output.
+There are two scenes. Press `N` (or pick from the dropdown in the panel) to switch.
+
+- **shader**: a port of `pedal-osc/receiver/shader.py`, with the same six routable targets, the same
+  auto-routing and the same keys, and a routing panel in the page instead of console output.
+- **ring tunnel**: a flight through a winding tunnel of hexagonal rings. Bar phase moves the camera
+  one ring per beat, onsets flash, and the low, mid and high bands light the rings.
 
 ![Routing panel over the shader](docs/screenshot.png)
+![Ring tunnel](docs/tunnel.png)
 
 ```
 ReBuzz machines --OSC/UDP :9000--> bridge.js --WebSocket /osc--> browser (three.js)
@@ -38,6 +42,13 @@ then open `http://<bridge-ip>:8080/` from any browser.
 
 ## Targets
 
+Each scene has its own targets and its own saved routing. Every source can drive any target, so an
+exported machine parameter can move the tunnel camera or light the rings as easily as a tap can.
+An auto-routed target moves up to a better default when one appears later (a tap's `onset`
+replaces `song/beat` on FLASH, for example). A target you chose by hand stays put.
+
+### shader
+
 | Target | Effect | Default source |
 |---|---|---|
 | BRIGHT | background brightness | first tap `rms` (gain ×3.5) |
@@ -47,13 +58,30 @@ then open `http://<bridge-ip>:8080/` from any browser.
 | WARP | radial ripple | second exported param |
 | FLASH | disc pulse | tap `onset`, else `song/beat` |
 
+### ring tunnel
+
+| Target | Effect | Default source |
+|---|---|---|
+| TRAVEL | camera position (one ring per beat) | `song/bar` (not smoothed; drifts slowly when unrouted) |
+| FLASH | white flash on rings and background | tap `onset`, else `song/beat` |
+| PULSE | ring radius swell | first tap `rms` (gain ×3.5) |
+| HUE | shifts the palette | first exported param |
+| SPIN | ring rotation speed | second exported param |
+| LOW | warm rings | tap `band1`, else `band0` (gain ×1.5) |
+| MID | middle rings | tap `band3`, `band4` or `band2` (gain ×1.5) |
+| HIGH | cool rings | tap `band6`, `band7` or `band5` (gain ×1.5) |
+
+The rings run low to high in groups of eight, so each ring's brightness blends the LOW, MID and HIGH
+values for its place in the group. Every downbeat ring is a little brighter.
+
 Pick any source per target from its dropdown. Scroll on the gain value to adjust it. Routing,
 gains and smoothing are saved in the browser (localStorage). A saved source that isn't on the
 wire yet shows as "(waiting)" and lights up when it arrives. **auto-route** forgets the saved routing.
 
 | Key | Action |
 |---|---|
-| `1`–`6` | select target |
+| `N` / `Shift+N` | next / previous scene (also `#tunnel` or `#shader` in the URL) |
+| `1`–`8` | select target (as many as the scene has) |
 | `[` `]` | cycle that target's source |
 | `+` `-` | that target's gain |
 | `0` | clear target |
@@ -70,6 +98,8 @@ the top are dimmed when no `/rebuzz/song` data is arriving.
 - `bridge.js`: UDP to WebSocket forwarder and static file server. It forwards raw OSC packets unchanged.
 - `public/osc.js`: OSC decoder (bundles, `f i d h s T F N I`).
 - `public/routing.js`: latched values and source-to-target routing, without DOM code.
-- `public/main.js`: three.js scene, panel and keys.
+- `public/main.js`: renderer, scene switching, panel and keys.
+- `public/scenes/*.js`: one file per scene, exporting its routing spec (`routes`) and `create(renderer)`.
+  To add a scene, copy one, then list it in `SCENES` at the top of `main.js`.
 - `tools/fake-rebuzz.js`: test sender.
 - `npm test`: decoder and routing tests.
