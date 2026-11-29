@@ -98,9 +98,30 @@ Pick any source per target from its dropdown. Scroll on the gain value to adjust
 gains and smoothing are saved in the browser (localStorage). A saved source that isn't on the
 wire yet shows as "(waiting)" and lights up when it arrives. **auto-route** forgets the saved routing.
 
+## Presets
+
+A preset is a named snapshot of every scene's routing (sources, gains, smoothing) plus the scene
+that was showing, so one pick brings back a song's whole setup.
+
+- **save**: type a name (the song's, say) and press **save** or Enter. Saving under the selected
+  preset's name updates it; reusing another preset's name asks before replacing it.
+- **recall**: pick one from the dropdown, or press `P` / `Shift+P` to step through them. Parameter
+  addresses change from song to song, so a source the preset routes but that isn't on the wire shows
+  as "(waiting)" and lights up when it arrives. Targets the preset left on auto-routing are auto-routed
+  again against what's arriving now.
+- **delete**: removes the selected preset (it asks first).
+- **export** downloads the selected preset as `<name>.revuzz.json` (with nothing selected, the routing
+  on screen now). **export all** puts every preset in one file. **import…** reads one or more of either
+  kind; a preset with the same name as a saved one replaces it, and importing a single preset also
+  recalls it.
+
+Presets live in the browser's localStorage, so a cleared browser or another machine starts empty.
+Export them and keep the files next to the songs.
+
 | Key | Action |
 |---|---|
 | `N` / `Shift+N` | next / previous scene (also `#shader`, `#tunnel` or `#terrain` in the URL) |
+| `P` / `Shift+P` | next / previous preset |
 | `1`–`9` | select target (as many as the scene has; click the name for targets past 9) |
 | `[` `]` | cycle that target's source |
 | `+` `-` | that target's gain |
@@ -118,8 +139,9 @@ the top are dimmed when no `/rebuzz/song` data is arriving.
 - `bridge.js`: UDP to WebSocket forwarder and static file server. It forwards raw OSC packets unchanged.
 - `public/osc.js`: OSC decoder (bundles, `f i d h s T F N I`).
 - `public/routing.js`: latched values and source-to-target routing, without DOM code.
+- `public/presets.js`: preset capture, recall, validation, file import and export, without DOM code.
 - `public/main.js`: renderer, scene switching, panel and keys.
 - `public/scenes/*.js`: one file per scene, exporting its routing spec (`routes`) and `create(renderer)`.
   To add a scene, copy one, then list it in `SCENES` at the top of `main.js`.
 - `tools/fake-rebuzz.js`: test sender.
-- `npm test`: decoder and routing tests.
+- `npm test`: decoder, routing and preset tests.
