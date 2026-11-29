@@ -6,6 +6,7 @@ import * as shader from './scenes/shader.js';
 import * as tunnel from './scenes/tunnel.js';
 import * as terrain from './scenes/terrain.js';
 import * as particles from './scenes/particles.js';
+import * as revuzz from './scenes/revuzz.js';
 
 // ---- scenes -------------------------------------------------------------------------------
 // To add a scene: write public/scenes/<id>.js exporting `routes` and `create(renderer)`
@@ -15,6 +16,7 @@ const SCENES = [
   { id: 'tunnel', name: 'ring tunnel', mod: tunnel, store: 'revuzzjs.routing.tunnel.v1' },
   { id: 'terrain', name: 'spectrum terrain', mod: terrain, store: 'revuzzjs.routing.terrain.v1' },
   { id: 'particles', name: 'particle field', mod: particles, store: 'revuzzjs.routing.particles.v1' },
+  { id: 'revuzz', name: 'ReVuzz project', mod: revuzz, store: 'revuzzjs.routing.revuzz.v1' },
 ];
 const SCENE_STORE = 'revuzzjs.scene';
 

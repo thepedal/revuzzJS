@@ -1,0 +1,21 @@
+{
+  "Version": 1,
+  "Osc": { "Port": 9000 },
+  "Layers": [
+    { "Name": "plasma", "Shader": "plasma.frag", "Kind": "Generator", "Blend": "Normal",
+      "ParamBases": { "uScale": 4.0, "uSpeed": 0.6 },
+      "ColorBases": { "uColorA": [0.20, 0.06, 0.55], "uColorB": [0.95, 0.40, 0.25] } },
+    { "Name": "disc", "Shader": "disc.frag", "Kind": "Generator", "Blend": "Add",
+      "ParamBases": { "uLevel": 0.2 }, "ColorBases": { "uTint": [1.0, 0.75, 0.4] } },
+    { "Name": "trails", "Shader": "zoomtrails.frag", "Kind": "Generator", "Blend": "Add", "Feedback": true,
+      "ParamBases": { "uLevel": 0.8, "uDecay": 0.95, "uZoom": 0.985, "uRotate": 0.01 } },
+    { "Name": "rgb", "Shader": "rgbshift.frag", "Kind": "Effect", "Blend": "Normal",
+      "ParamBases": { "uAmount": 2.0 } },
+    { "Name": "vignette", "Shader": "vignette.frag", "Kind": "Effect", "Blend": "Normal",
+      "ParamBases": { "uAmount": 0.7 } },
+    { "Name": "tone", "Shader": "tonemap_agx.frag", "Kind": "Effect", "Blend": "Normal",
+      "ParamBases": { "uExposure": 1.2, "uLook": 2.0 } }
+  ],
+  "Mappings": [],
+  "Automation": []
+}

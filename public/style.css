@@ -1,7 +1,7 @@
 html, body { margin: 0; height: 100%; background: #000; overflow: hidden;
   font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #cdd3de; }
 canvas { display: block; width: 100vw; height: 100vh; }
-#panel { position: fixed; top: 10px; left: 10px; width: 380px; max-height: calc(100vh - 20px);
+#panel { position: fixed; top: 10px; left: 10px; width: 440px; max-height: calc(100vh - 20px);
   overflow: auto; background: rgba(12, 14, 20, 0.82); border: 1px solid #2a2f3a; border-radius: 6px;
   padding: 8px 10px; backdrop-filter: blur(4px); }
 #panel.hidden { display: none; }
