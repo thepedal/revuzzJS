@@ -45,6 +45,9 @@ port, set **Port +** on both machines to match (9000 + offset). The bridge holds
 On another machine on the LAN: set **Dst IP 1-4** on both machines to the bridge machine's address,
 then open `http://<bridge-ip>:8080/` from any browser.
 
+To let people watch from elsewhere, OBS can stream the page and the ReBuzz audio to a MediaMTX
+server you run yourself: see [deploy/mediamtx](deploy/mediamtx/README.md).
+
 ## Targets
 
 Each scene has its own targets and its own saved routing. Every source can drive any target, so an
@@ -145,3 +148,4 @@ the top are dimmed when no `/rebuzz/song` data is arriving.
   To add a scene, copy one, then list it in `SCENES` at the top of `main.js`.
 - `tools/fake-rebuzz.js`: test sender.
 - `npm test`: decoder, routing and preset tests.
+- `deploy/mediamtx/`: config and setup script for streaming to remote viewers through MediaMTX.

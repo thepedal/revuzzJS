@@ -1,0 +1,86 @@
+# MediaMTX config for streaming ReVuzzJS to remote viewers.
+#
+# OBS (on the Windows PC) publishes to the path "revuzz" over WHIP, through nginx.
+# Viewers read it over WebRTC (WHEP), or over HLS as a fallback, also through nginx.
+# nginx terminates TLS, so the HTTP listeners here are bound to localhost only.
+# The only port MediaMTX opens to the internet is 8189 (WebRTC media, UDP and TCP).
+#
+# Keys left out keep MediaMTX's defaults.
+
+logLevel: info
+logDestinations: [stdout]
+
+###############################################################################
+# Authentication
+#
+# Anyone may watch. Only the "obs" user may publish, and only to "revuzz".
+# setup.sh replaces PUBLISH_PASS_HASH with the sha256 hash of a random password
+# and prints the password once. To set your own:
+#   echo -n 'new-password' | openssl dgst -binary -sha256 | openssl base64
+# and put "sha256:<that>" in pass, then: sudo systemctl restart mediamtx
+
+authMethod: internal
+authInternalUsers:
+  - user: obs
+    pass: sha256:PUBLISH_PASS_HASH
+    ips: []
+    permissions:
+      - action: publish
+        path: revuzz
+
+  - user: any
+    pass:
+    ips: []
+    permissions:
+      - action: read
+        path: revuzz
+
+###############################################################################
+# Protocols nobody here uses are switched off.
+
+api: false
+metrics: false
+pprof: false
+playback: false
+rtsp: false
+rtmp: false
+srt: false
+moq: false
+
+###############################################################################
+# WebRTC: WHIP in from OBS, WHEP out to viewers.
+
+webrtc: true
+# Signalling (HTTP) stays on localhost. nginx proxies https://<host>/ to it.
+webrtcAddress: 127.0.0.1:8889
+webrtcEncryption: false
+webrtcTrustedProxies: [127.0.0.1]
+# Media. Open both in the firewall (and forward them if the server is behind NAT).
+# UDP is what normally carries the stream; TCP is for viewers on networks that block UDP.
+webrtcLocalUDPAddress: :8189
+webrtcLocalTCPAddress: :8189
+# Addresses offered to viewers as ICE candidates. The server's own interface
+# addresses are offered too; the hostname covers a server behind NAT.
+webrtcIPsFromInterfaces: true
+webrtcAdditionalHosts: [mtx.colonycollapse.net]
+
+###############################################################################
+# HLS fallback, for browsers or networks where WebRTC fails. A few seconds behind.
+
+hls: true
+hlsAddress: 127.0.0.1:8888
+hlsEncryption: false
+hlsTrustedProxies: [127.0.0.1]
+# Keep HLS segments ready even with no HLS viewer, so the fallback starts at once.
+hlsAlwaysRemux: true
+hlsVariant: lowLatency
+hlsSegmentCount: 7
+hlsSegmentDuration: 1s
+hlsPartDuration: 200ms
+
+###############################################################################
+# Paths. Only "revuzz" exists; any other path is refused.
+
+paths:
+  revuzz:
+    source: publisher

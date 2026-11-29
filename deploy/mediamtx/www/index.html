@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ReVuzzJS live</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #aaa; font: 14px/1.4 system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  iframe { flex: 1; width: 100%; border: 0; background: #000; }
+  footer { padding: 6px 12px; display: flex; gap: 16px; align-items: center; }
+  a { color: #ddd; }
+  .grow { flex: 1; }
+</style>
+</head>
+<body>
+<!-- WebRTC player served by MediaMTX. It reconnects by itself while the stream is offline. -->
+<iframe id="player" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe>
+<footer>
+  <span class="grow">ReVuzzJS live. If you see a black screen with no error, click the video to start the sound.</span>
+  <a id="toggle" href="#hls">Not playing? Try HLS</a>
+  <a href="https://github.com/thepedal/revuzzJS">source</a>
+</footer>
+<script>
+  // "#hls" switches the iframe to MediaMTX's HLS player: a few seconds behind,
+  // but it works where WebRTC is blocked.
+  const player = document.getElementById('player');
+  const toggle = document.getElementById('toggle');
+  function apply() {
+    const hls = location.hash === '#hls';
+    player.src = hls ? '/hls/revuzz/' : '/revuzz/';
+    toggle.textContent = hls ? 'Back to low latency (WebRTC)' : 'Not playing? Try HLS';
+    toggle.href = hls ? '#' : '#hls';
+  }
+  window.addEventListener('hashchange', apply);
+  apply();
+</script>
+</body>
+</html>
