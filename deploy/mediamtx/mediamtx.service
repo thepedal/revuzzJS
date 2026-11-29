@@ -1,0 +1,48 @@
+# systemd unit for MediaMTX. systemd is the Debian service manager: this file tells it
+# how to run MediaMTX in the background, start it at boot, and restart it if it crashes.
+#
+# setup.sh installs it as /etc/systemd/system/mediamtx.service. Useful commands:
+#   systemctl status mediamtx        is it running?
+#   sudo systemctl restart mediamtx  restart after editing /etc/mediamtx/mediamtx.yml
+#   journalctl -u mediamtx -f        follow its log (OBS connecting, viewers joining)
+
+[Unit]
+Description=MediaMTX media server (ReVuzzJS stream)
+# Start once the network is up, so MediaMTX can bind its ports.
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Run as an unprivileged system user (created by setup.sh), not root. MediaMTX only
+# uses ports above 1024, so it needs no special rights.
+User=mediamtx
+Group=mediamtx
+ExecStart=/usr/local/bin/mediamtx /etc/mediamtx/mediamtx.yml
+# If it ever exits with an error, start it again after 3 seconds.
+Restart=on-failure
+RestartSec=3
+
+# Sandboxing. MediaMTX only needs to read its config and open network sockets, so
+# everything else is locked down: no write access anywhere on disk, no view of /home,
+# a private /tmp, no devices, no kernel tweaking, and no way to gain privileges.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+# IPv4, IPv6, local sockets, and netlink (used to list network interfaces for WebRTC).
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+# Drop every Linux capability.
+CapabilityBoundingSet=
+
+[Install]
+# "systemctl enable mediamtx" hooks it into normal boot.
+WantedBy=multi-user.target

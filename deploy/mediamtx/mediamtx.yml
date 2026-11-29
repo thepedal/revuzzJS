@@ -1,0 +1,115 @@
+# MediaMTX config for streaming ReVuzzJS to remote viewers.
+#
+# MediaMTX is a media server: OBS sends it one live stream, and it hands copies out to
+# every viewer. setup.sh installs this file as /etc/mediamtx/mediamtx.yml. After editing
+# that copy, apply it with:  sudo systemctl restart mediamtx
+#
+# How the pieces connect:
+#   OBS (Windows PC) --WHIP--> https://mtx.colonycollapse.net/revuzz/whip --nginx--> MediaMTX
+#   viewers <--WHEP (WebRTC)-- https://mtx.colonycollapse.net/revuzz/       <--nginx-- MediaMTX
+#   viewers <--HLS (fallback)- https://mtx.colonycollapse.net/hls/revuzz/   <--nginx-- MediaMTX
+#
+# WHIP and WHEP are the standard ways to send and receive WebRTC over HTTPS. Only the
+# "handshake" goes through nginx (which holds the HTTPS certificate); the audio and video
+# then flow directly between MediaMTX's port 8189 and OBS or each viewer.
+#
+# Settings not listed here keep MediaMTX's defaults. The full list, with explanations, is
+# in the mediamtx.yml shipped inside each MediaMTX release.
+
+# Log to stdout, which systemd collects: read it with  journalctl -u mediamtx -f
+logLevel: info
+logDestinations: [stdout]
+
+###############################################################################
+# Who may do what
+#
+# Anyone may watch the "revuzz" stream. Only the user "obs" may publish to it.
+# In OBS this is the Bearer Token "obs:<password>".
+#
+# The password is stored as a sha256 hash, so this file never contains it in plain text.
+# setup.sh replaces PUBLISH_PASS_HASH below with the hash of a random password and prints
+# the password once. To change it, see "Changing the publish password" in README.md, or:
+#   printf '%s' 'new-password' | openssl dgst -binary -sha256 | openssl base64
+# and put "sha256:<the output>" as pass, then restart MediaMTX.
+
+authMethod: internal
+authInternalUsers:
+  # The publisher (OBS).
+  - user: obs
+    pass: sha256:PUBLISH_PASS_HASH
+    ips: []                  # an empty list means "from any IP address"
+    permissions:
+      - action: publish
+        path: revuzz
+
+  # Everyone else. "any" matches anonymous visitors, so no login is needed to watch.
+  - user: any
+    pass:
+    ips: []
+    permissions:
+      - action: read
+        path: revuzz
+
+###############################################################################
+# Protocols that aren't used here are switched off, so they open no ports.
+# (OBS could publish over RTMP or SRT instead of WHIP; this setup doesn't need them.)
+
+api: false        # HTTP control API (port 9997)
+metrics: false    # Prometheus metrics (port 9998)
+pprof: false      # Go profiler (port 9999)
+playback: false   # playback of recordings (nothing is recorded)
+rtsp: false       # RTSP (port 8554), used by IP cameras
+rtmp: false       # RTMP (port 1935), the classic OBS-to-Twitch protocol
+srt: false        # SRT (port 8890)
+moq: false        # Media over QUIC (ports 8892-8893), still experimental
+
+###############################################################################
+# WebRTC: OBS publishes with WHIP and viewers watch with WHEP. Under a second of delay.
+
+webrtc: true
+# The HTTP side (the player page and the WHIP/WHEP handshakes) listens on localhost
+# only. nginx receives https://mtx.colonycollapse.net/... and passes it here.
+webrtcAddress: 127.0.0.1:8889
+# nginx already provides HTTPS, so MediaMTX speaks plain HTTP to it. The audio and
+# video are always encrypted by WebRTC itself, whatever this says.
+webrtcEncryption: false
+# Requests arrive from nginx on 127.0.0.1. Trusting it means the log shows each
+# viewer's real address (from the X-Forwarded-For header) instead of 127.0.0.1.
+webrtcTrustedProxies: [127.0.0.1]
+# The port the audio and video themselves use. This must be reachable from the internet:
+# open UDP and TCP 8189 in the firewall. UDP carries the stream normally; TCP is a
+# fallback for viewers on networks (offices, some hotels) that block UDP.
+webrtcLocalUDPAddress: :8189
+webrtcLocalTCPAddress: :8189
+# WebRTC tells each viewer which addresses to send packets to. MediaMTX offers the
+# server's own network addresses, plus this hostname (which matters if the server is
+# behind a router and its public address isn't on one of its own interfaces).
+webrtcIPsFromInterfaces: true
+webrtcAdditionalHosts: [mtx.colonycollapse.net]
+
+###############################################################################
+# HLS: the fallback, for browsers or networks where WebRTC fails. HLS is plain HTTPS
+# downloads of short video chunks, so it works almost anywhere, but runs a few seconds
+# behind.
+
+hls: true
+# Localhost only; nginx serves it at https://mtx.colonycollapse.net/hls/
+hlsAddress: 127.0.0.1:8888
+hlsEncryption: false
+hlsTrustedProxies: [127.0.0.1]
+# Normally HLS chunks are only made once the first HLS viewer asks. Making them all the
+# time means a viewer who switches to HLS starts straight away.
+hlsAlwaysRemux: true
+# Low-Latency HLS: the lowest-delay HLS variant, supported by modern browsers.
+hlsVariant: lowLatency
+hlsSegmentCount: 7
+hlsSegmentDuration: 1s
+hlsPartDuration: 200ms
+
+###############################################################################
+# Streams ("paths"). The only one is "revuzz", which is what OBS publishes to and viewers
+# watch. Any other name is refused.
+
+paths:
+  revuzz:
+    source: publisher    # the stream comes from a client publishing to it (OBS)

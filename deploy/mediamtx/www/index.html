@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<!--
+  Viewer page for the ReVuzzJS stream, served at https://mtx.colonycollapse.net/
+
+  It doesn't play video itself. It shows one of MediaMTX's own players in a frame:
+    /revuzz/       WebRTC player: under a second behind, the default
+    /hls/revuzz/   HLS player: a few seconds behind, but works on networks that block WebRTC
+  and a link at the bottom switches between them (it adds or removes #hls in the address,
+  so https://mtx.colonycollapse.net/#hls opens straight on HLS).
+
+  setup.sh copies this file to /var/www/revuzz/index.html. Edit that copy to change the
+  page (title, text, colours); the change shows on the next reload, no restart needed.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ReVuzzJS live</title>
+<style>
+  /* Black full-window page: the player fills everything above a one-line footer. */
+  html, body { margin: 0; height: 100%; background: #000; color: #aaa; font: 14px/1.4 system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  iframe { flex: 1; width: 100%; border: 0; background: #000; }
+  footer { padding: 6px 12px; display: flex; gap: 16px; align-items: center; }
+  a { color: #ddd; }
+  .grow { flex: 1; }
+</style>
+</head>
+<body>
+<!-- The player frame. Its address is set by the script below. MediaMTX's players keep
+     retrying while the stream is offline, so viewers who arrive early just wait.
+     "allow" lets the framed player autoplay and go fullscreen. -->
+<iframe id="player" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe>
+<footer>
+  <span class="grow">ReVuzzJS live. If you see a black screen with no error, click the video to start the sound.</span>
+  <a id="toggle" href="#hls">Not playing? Try HLS</a>
+  <a href="https://github.com/thepedal/revuzzJS">source</a>
+</footer>
+<script>
+  // Picks the player from the address: "#hls" at the end means the HLS player,
+  // anything else the WebRTC one. Runs on load and whenever the link is clicked
+  // (clicking changes the "#..." part, which fires "hashchange").
+  const player = document.getElementById('player');
+  const toggle = document.getElementById('toggle');
+  function apply() {
+    const hls = location.hash === '#hls';
+    player.src = hls ? '/hls/revuzz/' : '/revuzz/';
+    toggle.textContent = hls ? 'Back to low latency (WebRTC)' : 'Not playing? Try HLS';
+    toggle.href = hls ? '#' : '#hls';
+  }
+  window.addEventListener('hashchange', apply);
+  apply();
+</script>
+</body>
+</html>
