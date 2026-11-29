@@ -1,0 +1,62 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { cameraBasis, cameraFromRig, clampToRoom, lightPosition, skyFromRig, moonFrom, sunPath, SongClock } from '../public/revuzz/rigs.js';
+
+const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} vs ${b}`);
+const nearV = (a, b, eps = 1e-6) => a.forEach((x, i) => near(x, b[i], eps));
+const params = (o) => (name, fallback) => (name in o ? o[name] : fallback);
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+test('camera basis is orthonormal and looks at the target', () => {
+  const b = cameraBasis({ position: [0, 1, 5], target: [0, 1, 0], fov: 60, roll: 0 });
+  nearV(b.forward, [0, 0, -1]); nearV(b.right, [1, 0, 0]); nearV(b.up, [0, 1, 0]);
+  near(b.fov, Math.PI / 3);
+  const r = cameraBasis({ position: [0, 1, 5], target: [0, 1, 0], fov: 60, roll: 90 });
+  nearV(r.right, [0, 1, 0]); nearV(r.up, [-1, 0, 0]);                 // rolled about the view axis
+  const d = cameraBasis({ position: [0, 5, 0], target: [0, 0, 0], fov: 60, roll: 0 });
+  near(dot(d.right, d.forward), 0);                                    // straight down still gives a basis
+});
+
+test('camera rig: orbit, modulators on bars, clamp', () => {
+  const c = cameraFromRig(params({ uAzimuth: 0, uElevation: 0, uRadius: 2, uTargetY: 1 }), 0, 0);
+  nearV(c.position, [2, 1, 0]); nearV(c.target, [0, 1, 0]);
+  const q = cameraFromRig(params({ uAzimuth: 0, uElevation: 0, uRadius: 2, uTargetY: 1, uOrbitRate: 1 }), 0, 0.25);
+  nearV(q.position, [0, 1, 2]);                                        // a quarter turn after a quarter bar
+  const far = cameraFromRig(params({ uAzimuth: 0, uElevation: 0, uRadius: 50, uTargetY: 1 }), 0, 0);
+  nearV(far.position, [3.7, 1, 0]);                                    // kept inside the default room
+  assert.equal(cameraFromRig(params({ uFov: 150 }), 0, 0).fov, 100);
+  nearV(clampToRoom([0, -5, 9], 4, 4, 3.2), [0, 0.3, 3.7]);
+});
+
+test('key light: orbit and XYZ modes', () => {
+  nearV(lightPosition(params({ uKeyAz: 0, uKeyEl: 0.5, uKeyDist: 2 })), [2, 1.6, 0]);
+  nearV(lightPosition(params({ uKeyAz: 0, uKeyEl: 1, uKeyDist: 2 })), [0, 3.6, 0]);
+  nearV(lightPosition(params({ uLightMode: 1, uLightX: 1, uLightY: 2, uLightZ: 3 })), [1, 2, 3]);
+});
+
+test('sun and moon', () => {
+  const none = skyFromRig(params({}), () => false, 0);
+  nearV(none.sun, [0, 0, 0]);
+  const free = skyFromRig(params({ uSunAz: 0, uSunEl: 0.25, uSunsetWarmth: 0.4 }), (n) => n === 'uSunAz', 0);
+  nearV(free.sun, [0, 1, 0]); near(free.sunsetWarmth, 0.4);
+  near(Math.hypot(...moonFrom([0, 1, 0])), 1);
+  assert.ok(moonFrom([0, 1, 0])[1] < 0);                               // opposite the sun
+  nearV(sunPath(0.5, 0, 0, 0), [0, 1, 0], 1e-6);                       // noon on the equator at equinox: overhead
+  assert.ok(sunPath(0, 0.5, 0, 0)[1] < 0);                             // midnight: below the horizon
+});
+
+test('song clock: accumulates, freezes, resets, holds through a seek', () => {
+  const v = { '/rebuzz/song/playing': 1, '/rebuzz/song/beat': 0, '/rebuzz/song/beatsperbar': 3 };
+  const c = new SongClock(), get = (a) => v[a];
+  c.update(get);
+  for (const p of [0.2, 0.4, 0.6, 0.8, 0.0, 0.2]) { v['/rebuzz/song/beat'] = p; c.update(get); }
+  near(c.beats, 1.2); near(c.bars, 0.4);
+  v['/rebuzz/song/playing'] = 0; v['/rebuzz/song/beat'] = 0.9; c.update(get);
+  near(c.beats, 1.2);                                                  // stopped: frozen
+  v['/rebuzz/song/playing'] = 1; v['/rebuzz/song/beat'] = 0.5; c.update(get);
+  near(c.beats, 1.2);                                                  // a jump mid-song: hold
+  v['/rebuzz/song/beat'] = 0.6; c.update(get);
+  near(c.beats, 1.3);
+  v['/rebuzz/song/beat'] = 0.01; c.update(get);
+  near(c.beats, 0);                                                    // a jump to the top: back to the start
+});

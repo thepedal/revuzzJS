@@ -3,9 +3,9 @@
 //
 // What's used:     Layers[].Name, Shader, Kind, Blend, Opacity, Enabled, Feedback, ParamBases, ColorBases
 // Mappings and Mixers are read by mapping.js from the same file (parseProject returns it as `project`).
-// What's ignored:  Automation, textures, video and text slots, and every 3D layer kind.
+// What's ignored:  Automation, textures, video and text slots, and projector and simulate layers.
 
-import { FORWARD_KINDS } from './glsl.js';
+import { SUPPORTED_KINDS } from './glsl.js';
 
 // ReVuzz BlendMode codes, as composite.frag reads them from uBlend.
 export const BLEND = { normal: 0, add: 1, multiply: 2, screen: 3 };
@@ -29,7 +29,7 @@ export function parseProject(json) {
   for (const l of p.Layers) {
     const kind = String(l.Kind ?? 'Generator').toLowerCase();
     const name = String(l.Name || String(l.Shader ?? '').replace(/\.frag$/, '') || 'layer');
-    if (!FORWARD_KINDS.has(kind)) { skipped.push({ name, reason: `${kind} layers need ReVuzz's 3D pipeline` }); continue; }
+    if (!SUPPORTED_KINDS.has(kind)) { skipped.push({ name, reason: `${kind} layers aren't in the browser port yet` }); continue; }
     // ReVuzz stores a library shader by its path under shaders/ ("pedal_pack_01/aux_producers/x.frag").
     // Here shaders are looked up by file name alone, as an import holds them.
     const shader = shaderFile(l.Shader);

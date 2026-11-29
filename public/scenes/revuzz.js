@@ -7,10 +7,10 @@
 // Every float param is also a target in the routing panel, named "<layer>.<Param>". Routing one there
 // overrides the project for that param: it sweeps the param's declared [min, max] as the routed value
 // goes 0..1, like the other scenes. Clear it to hand the param back to the project.
-import { SONG } from '../routing.js';
 import { parseHeader, routableParams, missingUniforms } from '../revuzz/glsl.js';
 import { parseProject, readImport } from '../revuzz/project.js';
 import { createStack, fetchShader } from '../revuzz/stack.js';
+import { SongClock } from '../revuzz/rigs.js';
 import { MappingEngine, Waveforms, sources, ENABLE_PARAM, colorComponent, withComponent } from '../revuzz/mapping.js';
 
 // Which project: ?revuzz=<file>.revuzz from public/revuzz/projects/, else one imported with the panel's
@@ -37,23 +37,26 @@ async function load() {
     return sources[f];
   };
   await Promise.all(['composite.frag', 'present.frag'].map(get));
-  const layers = [], missingFiles = new Set();
+  const layers = [], notes = [], missingFiles = new Set();
   for (const l of parsed.layers) {
     const src = await get(l.shader);
     if (src === null) { missingFiles.add(l.shader); skipped.push({ name: l.name, reason: `${l.shader} hasn't been added` }); continue; }
-    let missing;
-    try { missing = missingUniforms(src); } catch { skipped.push({ name: l.name, reason: `${l.shader} has a broken @revuzz header` }); continue; }
-    if (missing.length) { skipped.push({ name: l.name, reason: `${l.shader} needs ${missing.slice(0, 3).join(', ')}${missing.length > 3 ? ', …' : ''}, which the browser port doesn't have yet` }); continue; }
+    // Inputs the port can't supply yet read as black; the layer still draws.
+    let header, missing;
+    try { header = parseHeader(src); missing = missingUniforms(src, header); }
+    catch { skipped.push({ name: l.name, reason: `${l.shader} has a broken @revuzz header` }); continue; }
+    if (header.textures.length) notes.push(`${l.name}: image input ${header.textures.join(', ')} isn't loaded yet, so it reads as black`);
+    if (missing.length) notes.push(`${l.name}: ${missing.slice(0, 4).join(', ')}${missing.length > 4 ? ', …' : ''} not supplied yet`);
     layers.push(l);
   }
   for (const s of skipped) console.warn(`[revuzz] skipped layer ${s.name}: ${s.reason}`);
-  return { name, layers, skipped, missingFiles: [...missingFiles], total: parsed.layers.length + parsed.skipped.length, sources, engine: MappingEngine.fromProject(parsed.project) };
+  return { name, layers, skipped, notes, missingFiles: [...missingFiles], total: parsed.layers.length + parsed.skipped.length, sources, engine: MappingEngine.fromProject(parsed.project) };
 }
 
 let project;
 try { project = await load(); } catch (e) {
   console.error('[revuzz] could not load the project:', e);
-  project = { name: imported?.name ?? asked ?? 'demo.revuzz', layers: [], skipped: [], missingFiles: [], total: 0, sources: null, engine: new MappingEngine(), error: e };
+  project = { name: imported?.name ?? asked ?? 'demo.revuzz', layers: [], skipped: [], notes: [], missingFiles: [], total: 0, sources: null, engine: new MappingEngine(), error: e };
 }
 
 // For the panel: what loaded, and what was left out and why.
@@ -63,6 +66,7 @@ export const info = {
   text: project.error ? `${project.name}: ${project.error.message}`
     : `${project.name}: ${project.layers.length} of ${project.total} layers drawn`,
   skipped: project.skipped.map((s) => `${s.name}: ${s.reason}`),
+  notes: project.notes,
   missingFiles: project.missingFiles,          // shaders to add with the panel's "add shaders…"
   bad: !!project.error || project.layers.length === 0,
 };
@@ -74,8 +78,17 @@ const mapped = project.engine.targets();
 const isMapped = (x) => mapped.has(`${x.layer}\0${x.p.name}`);
 
 // No auto-routing: the project's mappings drive the params, and the panel is for overrides.
+// What the panel shows for a target: the param name always in full, the layer name cut to fit.
+const ROOM = 18;
+const shown = (x) => {
+  const param = label(x.p);
+  if (x.t.length <= ROOM) return x.t;
+  return `${x.layer.slice(0, Math.max(3, ROOM - param.length - 2))}….${param}`;
+};
+
 export const routes = {
   targets: TARGETS.map((x) => x.t),
+  display: Object.fromEntries(TARGETS.map((x) => [x.t, shown(x)])),
   help: Object.fromEntries(TARGETS.map((x) => [x.t, `${x.t}: ${x.p.desc ?? ''} (${x.p.min}–${x.p.max})`])),
   note: Object.fromEntries(TARGETS.filter(isMapped).map((x) => [x.t, 'project mapping'])),
   defaults: {},
@@ -88,14 +101,15 @@ export function create(renderer) {
   const stack = createStack(renderer, project.layers, project.sources);
   const byName = Object.fromEntries(stack.layers.map((l) => [l.name, l]));
   const lfo = new Waveforms();
+  const clock = new SongClock();
 
   // What a param goes back to every frame before mappings drive it (Layer.ResetToBase).
   const bases = stack.layers.map((l) => ({
     l, enabled: l.enabled,
-    floats: l.header.params.filter((p) => p.type !== 'color' && l.mat.uniforms[p.name])
-      .map((p) => ({ u: l.mat.uniforms[p.name], base: Number(l.bases[p.name] ?? p.default ?? 0) })),
-    colors: l.header.params.filter((p) => p.type === 'color' && l.mat.uniforms[p.name])
-      .map((p) => ({ u: l.mat.uniforms[p.name], base: (l.colors[p.name] ?? p.default ?? [1, 1, 1]).slice(0, 3) })),
+    floats: l.header.params.filter((p) => p.type !== 'color' && l.uniforms[p.name])
+      .map((p) => ({ u: l.uniforms[p.name], base: Number(l.bases[p.name] ?? p.default ?? 0) })),
+    colors: l.header.params.filter((p) => p.type === 'color' && l.uniforms[p.name])
+      .map((p) => ({ u: l.uniforms[p.name], base: (l.colors[p.name] ?? p.default ?? [1, 1, 1]).slice(0, 3) })),
   }));
   const decl = (l, name) => l.header.params.find((p) => p.name === name);
 
@@ -106,13 +120,13 @@ export function create(renderer) {
     if (param === ENABLE_PARAM) { l.enabled = value >= 0.5; return; }
     const cc = colorComponent(param);
     if (cc) {
-      const p = decl(l, cc.name), u = l.mat.uniforms[cc.name];
+      const p = decl(l, cc.name), u = l.uniforms[cc.name];
       if (p?.type !== 'color' || !u) return;
       const rgb = withComponent([u.value.x, u.value.y, u.value.z], cc.comp, value);
       u.value.set(rgb[0], rgb[1], rgb[2]);
       return;
     }
-    const p = decl(l, param), u = l.mat.uniforms[param];
+    const p = decl(l, param), u = l.uniforms[param];
     if (!p || p.type === 'color' || !u) return;
     const lo = Math.min(p.min ?? -Infinity, p.max ?? Infinity), hi = Math.max(p.min ?? -Infinity, p.max ?? Infinity);
     u.value = Number.isFinite(value) ? Math.min(hi, Math.max(lo, value)) : Number(l.bases[param] ?? p.default ?? 0);
@@ -135,13 +149,15 @@ export function create(renderer) {
       project.engine.evaluate(src, ctx.dt, apply);
       // Panel overrides win over the project, per param.
       for (const x of TARGETS) {
-        const u = byName[x.layer].mat.uniforms[x.p.name];
+        const u = byName[x.layer].uniforms[x.p.name];
         if (!u) continue;
         if (router.route[x.t].src) u.value = x.p.min + shown[x.t] * (x.p.max - x.p.min);
         // Otherwise show where the project has put the param, so the panel's bars follow its mappings.
         else shown[x.t] = Math.min(1, Math.max(0, (u.value - x.p.min) / (x.p.max - x.p.min)));
       }
-      stack.render({ time: ctx.time, beat: ctx.vals.get(SONG + 'beat') ?? 0, bar: ctx.vals.get(SONG + 'bar') ?? 0 });
+      // uBeat / uBar and the camera and sun rigs run on the song clock's running totals, as in ReVuzz.
+      clock.update((a) => ctx.vals.get(a));
+      stack.render({ time: ctx.time, beat: clock.beats, bar: clock.bars });
     },
     dispose() { stack.dispose(); },
   };

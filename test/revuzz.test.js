@@ -25,6 +25,8 @@ test('dropdown params are not routed', () => {
 });
 
 test('swaps #version for ES precision', () => {
+  assert.ok(!toWebGL2('#version 460 core\nlayout(binding = 3) uniform sampler2D a;').includes('binding'));
+  assert.deepEqual(parseHeader(read('sky_ibl.frag')).textures, ['uEnvMap']);
   const out = toWebGL2(read('plasma.frag'));
   assert.ok(!out.includes('#version'));
   assert.ok(out.startsWith('precision highp float;'));
@@ -38,7 +40,7 @@ test('every shipped shader needs only params and standard uniforms', () => {
   for (const f of fs.readdirSync(shaders).filter((x) => x.endsWith('.frag'))) {
     if (f === 'composite.frag' || f === 'present.frag') continue;
     const src = read(f), h = parseHeader(src);
-    assert.ok(['generator', 'effect'].includes(h.kind), `${f}: ${h.kind}`);
+    assert.ok(['generator', 'effect', 'camera', 'geometry', 'light'].includes(h.kind), `${f}: ${h.kind}`);
     assert.deepEqual(missingUniforms(src, h), [], f);
   }
 });
@@ -48,7 +50,7 @@ test('reads a .revuzz project and keeps forward layers', () => {
     Version: 1,
     Layers: [
       { Name: 'sky', Shader: 'sky.frag', Kind: 'Generator', Blend: 'Normal' },
-      { Name: 'room', Shader: 'scene.frag', Kind: 'Geometry' },
+      { Name: 'room', Shader: 'projector.frag', Kind: 'Projector' },
       { Name: 'sky', Shader: 'trails.frag', Kind: 'Generator', Blend: 'Add', Feedback: true, ParamBases: { uDecay: 0.9 } },
       { Name: 'bad', Shader: 'pedal_pack_01/aux_producers/x.frag', Kind: 'Effect' },
     ],

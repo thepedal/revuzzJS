@@ -106,9 +106,9 @@ function showSceneInfo() {
   $info.className = info.bad ? 'bad' : '';
   document.getElementById('sceneInfoText').textContent = info.text + (info.skipped.length ? ` · ${info.skipped.length} left out` : '');
   const list = $info.querySelector('ul');
-  list.replaceChildren(...info.skipped.map((t) => Object.assign(document.createElement('li'), { textContent: t })));
+  list.replaceChildren(...[...info.skipped, ...info.notes].map((t) => Object.assign(document.createElement('li'), { textContent: t })));
   list.hidden = !info.bad;
-  document.getElementById('sceneInfoWhy').hidden = !info.skipped.length;
+  document.getElementById('sceneInfoWhy').hidden = !(info.skipped.length + info.notes.length);
   document.getElementById('sceneInfoDemo').hidden = !info.imported;
   // Shaders the project uses that aren't built in: name them, with buttons to add them.
   const $missing = document.getElementById('sceneInfoMissing');
@@ -151,7 +151,7 @@ function buildRoutes() {
       .concat(router.sources.map((a) => `<option value="${esc(a)}">${esc(short(a))}</option>`));
     const src = router.route[t].src;
     if (src && !router.sources.includes(src)) opts.push(`<option value="${esc(src)}">${esc(short(src))} (waiting)</option>`);
-    tr.innerHTML = `<td class="name" title="${help[t] || ''}">${i + 1} ${t}</td>
+    tr.innerHTML = `<td class="name" title="${esc(help[t] || '')}">${i + 1} ${esc(router.spec.display?.[t] ?? t)}</td>
       <td><div class="bar"><i></i></div></td>
       <td><select>${opts.join('')}</select></td>
       <td class="gain" title="drag or scroll to change gain"></td>
@@ -387,6 +387,9 @@ addEventListener('keydown', (e) => {
   } else return;
   e.preventDefault();
 });
+
+// ?panel=0 starts with the panel hidden (H shows it), for a clean capture in OBS.
+if (new URLSearchParams(location.search).get('panel') === '0') document.getElementById('panel').classList.add('hidden');
 
 // ---- frame loop ---------------------------------------------------------------------------
 setScene(SCENES.indexOf(cur));

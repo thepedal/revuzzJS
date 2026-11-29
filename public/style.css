@@ -14,7 +14,7 @@ td { padding: 2px 3px; vertical-align: middle; }
 tr.sel td:first-child { color: #ffd873; }
 tr.sel { background: rgba(255, 216, 115, 0.07); }
 tr.unrouted .bar i { background: #3a3f4a; }
-td.name { width: 70px; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+td.name { width: 70px; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .bar { width: 70px; height: 8px; background: #1a1d24; position: relative; }
 .bar i { position: absolute; left: 0; top: 0; bottom: 0; background: #8c9ab3; }
 tr.sel .bar i { background: #ffd873; }

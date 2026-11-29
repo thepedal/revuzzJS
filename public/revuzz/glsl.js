@@ -10,7 +10,7 @@ const HEADER = /\/\*@revuzz([\s\S]*?)\*\//;
 // Fixed plumbing shaders (composite.frag, present.frag) have none; they get an empty header.
 export function parseHeader(src) {
   const m = HEADER.exec(src);
-  if (!m) return { kind: null, feedback: false, aux: false, auxMip: false, blend: 'normal', params: [] };
+  if (!m) return { kind: null, feedback: false, aux: false, auxMip: false, blend: 'normal', params: [], textures: [] };
   const h = JSON.parse(m[1]);
   return {
     kind: h.kind ?? null,
@@ -19,18 +19,25 @@ export function parseHeader(src) {
     auxMip: !!h.auxMip,    // that buffer tiles (repeat wrap) and is mipmapped
     blend: String(h.blend ?? 'normal').toLowerCase(),
     params: Array.isArray(h.params) ? h.params : [],
+    // Image inputs ("textures": ["uEnvMap"]). Each also gets a float <name>Linear: 1 for an HDR image.
+    textures: Array.isArray(h.textures) ? h.textures.filter((t) => typeof t === 'string') : [],
   };
 }
 
-// Kinds that render as one fullscreen pass into the 2D composite. The 3D kinds (geometry, light,
-// camera, projector, simulate) need ReVuzz's deferred G-buffer, shadow maps or compute, which WebGL2
-// doesn't have, so they are skipped.
-export const FORWARD_KINDS = new Set(['generator', 'effect']);
+// Layer kinds the browser stack draws. Projectors and compute sims (simulate) are skipped: they need
+// depth maps and compute shaders this port doesn't have.
+export const SUPPORTED_KINDS = new Set(['generator', 'effect', 'camera', 'geometry', 'light']);
 
-// Uniforms the stack sets on every layer, as ReVuzz's Layer.Apply does for forward layers.
-// A shader that declares something else outside its params (uCamPos, uEnvMap, uVideo, ...) needs
-// engine state this port doesn't have yet.
-export const STANDARD_UNIFORMS = new Set(['uTime', 'uBeat', 'uBar', 'uResolution', 'uPrevious', 'uFeedback', 'uAux', 'uHasAux']);
+// Uniforms the stack sets on every layer, as ReVuzz's Layer.Apply and LayerStack do.
+export const STANDARD_UNIFORMS = new Set([
+  'uTime', 'uBeat', 'uBar', 'uResolution', 'uPrevious', 'uFeedback', 'uAux', 'uHasAux',
+  'uCamPos', 'uCamRight', 'uCamUp', 'uCamForward', 'uCamFov',
+  'uLightPos', 'uSunDir', 'uMoonDir', 'uSunsetWarmth', 'uMoonPhase',
+  'gAlbedo', 'gNormal', 'gMaterial', 'uHasScene', 'uSceneNormal',
+  // Shadow maps aren't ported; the stack reports "none" and the light pass uses its traced shadows.
+  'uKeyShadowCube', 'uHasKeyShadow', 'uKeyShadowSize', 'uSunShadowMap', 'uSunShadowCaster', 'uSunShadowPos',
+  'uSunShadowRight', 'uSunShadowUp', 'uSunShadowForward', 'uSunShadowFov', 'uSunShadowSize',
+]);
 
 export function declaredUniforms(src) {
   const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
@@ -45,17 +52,25 @@ export function declaredUniforms(src) {
   return out;
 }
 
-// Uniforms a shader needs that neither its header params nor the stack provide.
+// Uniforms a shader needs that its header params, its image inputs and the stack don't provide.
 export function missingUniforms(src, header = parseHeader(src)) {
-  const params = new Set(header.params.map((p) => p.name));
-  return declaredUniforms(src).filter((u) => !params.has(u) && !STANDARD_UNIFORMS.has(u));
+  const own = new Set(header.params.map((p) => p.name));
+  for (const t of header.textures) { own.add(t); own.add(t + 'Linear'); }
+  return declaredUniforms(src).filter((u) => !own.has(u) && !STANDARD_UNIFORMS.has(u));
 }
 
 // GLSL 4.60 core -> GLSL ES 3.00 body. three.js adds `#version 300 es` itself for a
 // RawShaderMaterial with glslVersion GLSL3, so drop ours and add the precision ES requires.
+// Two desktop-only things the built-ins use are patched:
+//   textureQueryLevels(s)  -> the level count of a full mip chain, from textureSize
+//   layout(binding = N)    -> removed (ES 3.00 has no binding qualifier; samplers are set by name)
 export function toWebGL2(src) {
-  const body = src.replace(/^\s*#version[^\n]*\n/, '');
-  return 'precision highp float;\nprecision highp int;\n#define REVUZZ_WEBGL2 1\n' + body;
+  const body = src.replace(/^\s*#version[^\n]*\n/, '')
+    .replace(/layout\s*\(\s*binding\s*=\s*\d+\s*\)\s*/g, '');
+  return 'precision highp float;\nprecision highp int;\nprecision highp sampler2D;\nprecision highp samplerCube;\n'
+    + '#define REVUZZ_WEBGL2 1\n'
+    + '#define textureQueryLevels(s) (1 + int(floor(log2(float(max(textureSize(s, 0).x, textureSize(s, 0).y))))))\n'
+    + body;
 }
 
 // The single vertex shader every ReVuzz pass shares: a fullscreen quad with vUv in 0..1.
