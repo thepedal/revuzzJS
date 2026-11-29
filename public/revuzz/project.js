@@ -14,6 +14,12 @@ export function blendCode(name) {
   return BLEND[String(name ?? 'normal').toLowerCase()] ?? 0;
 }
 
+// "pack/sub/x.frag" or "pack\\x.frag" -> "x.frag"; null if it isn't a .frag name.
+export function shaderFile(ref) {
+  const base = String(ref ?? '').split(/[\\/]/).pop();
+  return /^[\w.-]+\.frag$/.test(base) ? base : null;
+}
+
 // Returns { layers: [...], skipped: [{ name, reason }], project }. Names are made unique, since routing
 // targets are named after them.
 export function parseProject(json) {
@@ -24,13 +30,16 @@ export function parseProject(json) {
     const kind = String(l.Kind ?? 'Generator').toLowerCase();
     const name = String(l.Name || String(l.Shader ?? '').replace(/\.frag$/, '') || 'layer');
     if (!FORWARD_KINDS.has(kind)) { skipped.push({ name, reason: `${kind} layers need ReVuzz's 3D pipeline` }); continue; }
-    if (!/^[\w.-]+\.frag$/.test(String(l.Shader ?? ''))) { skipped.push({ name, reason: `shader "${l.Shader}" is not a plain .frag name` }); continue; }
+    // ReVuzz stores a library shader by its path under shaders/ ("pedal_pack_01/aux_producers/x.frag").
+    // Here shaders are looked up by file name alone, as an import holds them.
+    const shader = shaderFile(l.Shader);
+    if (!shader) { skipped.push({ name, reason: `shader "${l.Shader}" is not a .frag name` }); continue; }
     let unique = name, n = 2;
     while (used.has(unique)) unique = `${name}${n++}`;
     used.add(unique);
     layers.push({
       name: unique,
-      shader: l.Shader,
+      shader,
       kind,
       blend: blendCode(l.Blend),
       opacity: Number.isFinite(l.Opacity) ? l.Opacity : 1,
@@ -75,4 +84,22 @@ export function readImport(storage) {
 
 export function writeImport(storage, imp) {
   if (imp) storage.setItem(IMPORT_STORE, JSON.stringify(imp)); else storage.removeItem(IMPORT_STORE);
+}
+
+// The .frag file names a project's layers use (all kinds, so the list stays right as more kinds port).
+export function shaderNames(text) {
+  try { return new Set(JSON.parse(text).Layers.map((l) => shaderFile(l?.Shader)).filter(Boolean)); }
+  catch { return new Set(); }
+}
+
+// Merge picked shaders into an import, keeping only the ones its project uses, so that picking a whole
+// shaders folder doesn't fill the browser's storage. Returns the names that were added.
+export function addShaders(imp, frags) {
+  const wanted = shaderNames(imp.text), added = [];
+  for (const [name, src] of Object.entries(frags)) {
+    if (!wanted.has(name)) continue;
+    imp.shaders[name] = src;
+    added.push(name);
+  }
+  return added;
 }

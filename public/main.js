@@ -7,7 +7,7 @@ import * as tunnel from './scenes/tunnel.js';
 import * as terrain from './scenes/terrain.js';
 import * as particles from './scenes/particles.js';
 import * as revuzz from './scenes/revuzz.js';
-import { classifyImport, readImport, writeImport } from './revuzz/project.js';
+import { classifyImport, readImport, writeImport, addShaders } from './revuzz/project.js';
 
 // ---- scenes -------------------------------------------------------------------------------
 // To add a scene: write public/scenes/<id>.js exporting `routes` and `create(renderer)`
@@ -104,12 +104,16 @@ function showSceneInfo() {
   $info.hidden = !info;
   if (!info) return;
   $info.className = info.bad ? 'bad' : '';
-  $info.querySelector('span').textContent = info.text + (info.skipped.length ? ` · ${info.skipped.length} left out` : '');
+  document.getElementById('sceneInfoText').textContent = info.text + (info.skipped.length ? ` · ${info.skipped.length} left out` : '');
   const list = $info.querySelector('ul');
   list.replaceChildren(...info.skipped.map((t) => Object.assign(document.createElement('li'), { textContent: t })));
   list.hidden = !info.bad;
   document.getElementById('sceneInfoWhy').hidden = !info.skipped.length;
   document.getElementById('sceneInfoDemo').hidden = !info.imported;
+  // Shaders the project uses that aren't built in: name them, with buttons to add them.
+  const $missing = document.getElementById('sceneInfoMissing');
+  $missing.hidden = !info.missingFiles.length;
+  $missing.querySelector('span').textContent = `needs ${info.missingFiles.join(', ')} from the project's shaders folder`;
 }
 document.getElementById('sceneInfoWhy').onclick = () => { const l = $info.querySelector('ul'); l.hidden = !l.hidden; };
 document.getElementById('sceneInfoDemo').onclick = () => { writeImport(localStorage, null); showRevuzz(); };
@@ -184,7 +188,6 @@ const ACTIVE_STORE = 'revuzzjs.preset.active';
 const $preset = document.getElementById('preset');
 const $presetName = document.getElementById('presetName');
 const $presetMsg = document.getElementById('presetMsg');
-const $presetFile = document.getElementById('presetFile');
 let active = library.has(localStorage.getItem(ACTIVE_STORE)) ? localStorage.getItem(ACTIVE_STORE) : '';
 let msgTimer = 0;
 
@@ -266,13 +269,14 @@ document.getElementById('presetExportAll').onclick = () => {
   download(presets.toFile(names.map((n) => library.get(n))), 'revuzzjs-presets.revuzz.json');
   presetMsg(`exported ${names.length} preset${names.length > 1 ? 's' : ''}`, 'ok');
 };
-document.getElementById('presetImport').onclick = () => $presetFile.click();
-$presetFile.onchange = async () => {
+// Everything that can be imported goes through here, from the import… button, the "add shaders…"
+// buttons and files dropped on the page: presets (.json), a ReVuzz project (.revuzz) and its shaders (.frag).
+async function importFiles(files) {
   const added = [], errors = [];
-  // A ReVuzz project: its .revuzz file, with any of its own .frag shaders picked alongside.
   let proj = null;
   const frags = {};
-  for (const f of $presetFile.files) {
+  for (const f of files) {
+    if (!/\.(json|revuzz|frag)$/i.test(f.name)) continue;     // a picked folder holds fonts, images, notes
     const text = await f.text();
     const c = classifyImport(f.name, text);
     if (c.kind === 'shader') { frags[f.name] = text; continue; }
@@ -284,24 +288,42 @@ $presetFile.onchange = async () => {
       errors.push(...bad.map((m) => `${f.name}: ${m}`));
     } catch (e) { errors.push(`${f.name}: ${e.message}`); }
   }
-  $presetFile.value = '';
   const nFrags = Object.keys(frags).length;
   if (proj || nFrags) {
-    // Shaders picked on their own are added to the project that's already imported.
-    const imp = proj ? { ...proj, shaders: frags } : readImport(localStorage);
-    if (!imp) errors.push('pick the .revuzz project file together with its .frag shaders');
+    // Shaders go to the project picked with them, else to the one already loaded. Re-importing the
+    // same project keeps the shaders it already had.
+    const stored = readImport(localStorage);
+    const imp = proj ? { ...proj, shaders: stored?.name === proj.name ? stored.shaders : {} } : stored;
+    if (!imp) errors.push('load the .revuzz project first, then add its shaders');
     else {
-      if (!proj) Object.assign(imp.shaders, frags);
-      try { writeImport(localStorage, imp); showRevuzz(); return; }
-      catch { errors.push(`${imp.name} and its shaders are too big for the browser's storage`); }
+      const used = addShaders(imp, frags);
+      if (!proj && !used.length) errors.push(`none of those ${nFrags} shaders are used by ${imp.name}`);
+      else {
+        try { writeImport(localStorage, imp); showRevuzz(); return; }
+        catch { errors.push(`${imp.name} and its shaders are too big for the browser's storage`); }
+      }
     }
   }
   if (added.length === 1 && !errors.length) { recall(added[0]); presetMsg(`imported and recalled "${added[0]}"`, 'ok'); return; }
   buildPresets();
   const text = [added.length ? `imported ${added.length}: ${added.join(', ')}` : '', ...errors].filter(Boolean).join(' · ');
   presetMsg(text || 'nothing imported', errors.length ? 'bad' : 'ok');
-  if (errors.length) console.warn('preset import:', errors);
-};
+  if (errors.length) console.warn('import:', errors);
+}
+for (const [button, input] of [['presetImport', 'presetFile'], ['shaderAdd', 'shaderFile'], ['shaderAddDir', 'shaderDir']]) {
+  const $in = document.getElementById(input);
+  document.getElementById(button).onclick = () => $in.click();
+  $in.onchange = async () => { const files = [...$in.files]; $in.value = ''; await importFiles(files); };
+}
+// Drop files anywhere on the page.
+addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); document.body.classList.add('drop'); } });
+addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('drop'); });
+addEventListener('drop', (e) => {
+  if (!e.dataTransfer?.files.length) return;
+  e.preventDefault();
+  document.body.classList.remove('drop');
+  importFiles([...e.dataTransfer.files]);
+});
 
 function cyclePreset(step) {
   const names = library.names();

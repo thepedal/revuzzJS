@@ -50,7 +50,7 @@ export function createStack(renderer, layers, sources) {
   const live = layers.map((l) => {
     const src = sources[l.shader];
     const header = parseHeader(src);
-    const u = { uTime: 0, uBeat: 0, uBar: 0, uResolution: new THREE.Vector2(w, h), uPrevious: null, uFeedback: null };
+    const u = { uTime: 0, uBeat: 0, uBar: 0, uResolution: new THREE.Vector2(w, h), uPrevious: null, uFeedback: null, uAux: null, uHasAux: 0 };
     for (const p of header.params) {
       if (p.type === 'color') {
         const c = l.colors[p.name] ?? p.default ?? [1, 1, 1];
@@ -62,8 +62,19 @@ export function createStack(renderer, layers, sources) {
     const missing = missingUniforms(src, header);
     if (missing.length) console.warn(`[revuzz] ${l.name} (${l.shader}) uses ${missing.join(', ')}, which this port doesn't set`);
     const feedback = l.feedback || header.feedback;
-    return { ...l, header, feedback, mat: material(src, u), hist: feedback ? [target(w, h), target(w, h)] : null };
+    // An aux producer draws into its own buffer and is never composited; a tiling one repeats and is mipmapped.
+    let aux = null;
+    if (header.aux) {
+      aux = target(w, h);
+      if (header.auxMip) {
+        Object.assign(aux.texture, { wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping,
+          generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+      }
+    }
+    const consumesAux = !header.aux && /\buAux\b/.test(src);
+    return { ...l, header, feedback, aux, consumesAux, mat: material(src, u), hist: feedback ? [target(w, h), target(w, h)] : null };
   });
+  const targets = () => [...acc, scratch, ...live.flatMap((l) => [...(l.hist ?? []), ...(l.aux ? [l.aux] : [])])];
 
   function draw(mat, rt) {
     quad.material = mat;
@@ -75,7 +86,7 @@ export function createStack(renderer, layers, sources) {
     layers: live,
     resize(width, height) {
       w = Math.max(2, Math.floor(width)); h = Math.max(2, Math.floor(height));
-      for (const t of [...acc, scratch, ...live.flatMap((l) => l.hist ?? [])]) t.setSize(w, h);
+      for (const t of targets()) t.setSize(w, h);
       for (const l of live) l.mat.uniforms.uResolution.value.set(w, h);
     },
     // The caller sets param uniforms on layers[i].mat first. time/beat/bar as ReVuzz pushes them.
@@ -85,11 +96,20 @@ export function createStack(renderer, layers, sources) {
       renderer.setRenderTarget(acc[0]);
       renderer.setClearColor(0x000000, 1);
       renderer.clear(true, false, false);
+      // Pair aux producers and consumers by order of appearance among enabled layers, as ReVuzz does.
+      const producers = live.filter((l) => l.enabled && l.aux);
+      let consumer = 0;
       for (const l of live) {
         if (!l.enabled) continue;
         const u = l.mat.uniforms;
         u.uTime.value = time; u.uBeat.value = beat; u.uBar.value = bar;
         u.uPrevious.value = acc[0].texture;
+        if (l.aux) { draw(l.mat, l.aux); continue; }
+        if (l.consumesAux) {
+          const p = producers[consumer++];
+          u.uAux.value = p ? p.aux.texture : null;
+          u.uHasAux.value = p ? 1 : 0;
+        }
         let content = scratch;
         if (l.hist) { u.uFeedback.value = l.hist[0].texture; content = l.hist[1]; }
         draw(l.mat, content);
@@ -106,7 +126,7 @@ export function createStack(renderer, layers, sources) {
       renderer.autoClear = keep;
     },
     dispose() {
-      for (const t of [...acc, scratch, ...live.flatMap((l) => l.hist ?? [])]) t.dispose();
+      for (const t of targets()) t.dispose();
       for (const l of live) l.mat.dispose();
       composite.dispose(); present.dispose(); quad.geometry.dispose();
     },

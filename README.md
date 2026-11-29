@@ -131,13 +131,17 @@ wire yet shows as "(waiting)" and lights up when it arrives. **auto-route** forg
 ### ReVuzz project
 
 Shows the demo project until you load your own. To load one, press **import…** in the presets box and
-pick the project's `.revuzz` file. If it uses shaders of its own (anything that isn't one of ReVuzz's
-built-ins), select those `.frag` files from the project's `shaders/` folder in the same dialog. The page
-switches to this scene and reloads with the project, which stays loaded until you import another or press
-**demo**. A line under the transport says how many layers are drawn; **why?** lists the ones left out
-(3D layers, a shader that wasn't picked, or one that needs inputs the browser port lacks). The project
-and its shaders are kept in this browser only. `sprawl.revuzz.nodes.json` is ReVuzz's node-layout file,
-not the project: pick `sprawl.revuzz`.
+pick the project's `.revuzz` file, or drop the file on the page. The page switches to this scene and
+reloads with the project, which stays loaded until you import another or press **demo**.
+
+A line under the transport says how many layers are drawn, and **why?** lists the ones left out. If the
+project uses shaders that aren't ReVuzz built-ins, the line below names them. Press **add folder…** and
+pick the folder that holds them (the project's `shaders/` folder, or your shader library): only the
+shaders this project uses are kept. **add shaders…** picks individual `.frag` files instead, and dropping
+`.frag` files on the page works too. A shader is matched by its file name, so a project that refers to
+`pedal_pack_01/aux_producers/x.frag` takes any `x.frag` you add. The project and its shaders are kept in
+this browser only. `sprawl.revuzz.nodes.json` is ReVuzz's node-layout file, not the project: pick
+`sprawl.revuzz`.
 
 `?revuzz=<file>.revuzz` loads a project from `public/revuzz/projects/` instead, for example
 `http://localhost:8080/?revuzz=mine.revuzz#revuzz`. See [ReVuzz projects](#revuzz-projects).
@@ -170,7 +174,8 @@ half-float target (its own history if it uses feedback), then ReVuzz's `composit
 the accumulator with the layer's blend mode and opacity, and `present.frag` puts the result on screen.
 Shaders work in linear HDR, so end a stack with `tonemap_agx.frag` or `tonemap_aces.frag`, as in ReVuzz.
 Every layer gets `uTime`, `uBeat` and `uBar` (from `/rebuzz/song/`), `uResolution`, `uPrevious` and
-`uFeedback`.
+`uFeedback`. An aux producer (`"aux": true` in its header) draws into its own buffer instead of the
+picture, and the next effect that declares `uAux` reads it, paired in order as in ReVuzz.
 
 `public/revuzz/mapping.js` ports ReVuzz's mapping rules, so a project's `Mappings` and `Mixers` play
 back as authored:

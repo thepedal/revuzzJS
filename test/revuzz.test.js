@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseHeader, toWebGL2, declaredUniforms, missingUniforms, routableParams } from '../public/revuzz/glsl.js';
-import { parseProject, blendCode, classifyImport, readImport, writeImport } from '../public/revuzz/project.js';
+import { parseProject, blendCode, classifyImport, readImport, writeImport, shaderNames, addShaders } from '../public/revuzz/project.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const shaders = path.join(here, '..', 'public', 'revuzz', 'shaders');
@@ -50,14 +50,15 @@ test('reads a .revuzz project and keeps forward layers', () => {
       { Name: 'sky', Shader: 'sky.frag', Kind: 'Generator', Blend: 'Normal' },
       { Name: 'room', Shader: 'scene.frag', Kind: 'Geometry' },
       { Name: 'sky', Shader: 'trails.frag', Kind: 'Generator', Blend: 'Add', Feedback: true, ParamBases: { uDecay: 0.9 } },
-      { Name: 'bad', Shader: '../x.frag', Kind: 'Effect' },
+      { Name: 'bad', Shader: 'pedal_pack_01/aux_producers/x.frag', Kind: 'Effect' },
     ],
   });
-  assert.deepEqual(layers.map((l) => l.name), ['sky', 'sky2']);
+  assert.deepEqual(layers.map((l) => l.name), ['sky', 'sky2', 'bad']);
   assert.equal(layers[1].blend, 1);
   assert.equal(layers[1].feedback, true);
   assert.equal(layers[1].bases.uDecay, 0.9);
-  assert.deepEqual(skipped.map((s) => s.name), ['room', 'bad']);
+  assert.deepEqual(skipped.map((s) => s.name), ['room']);
+  assert.equal(layers[2].shader, 'x.frag');                    // a path-style reference keeps its file name
 });
 
 test('demo project loads and every shader exists', () => {
@@ -90,4 +91,13 @@ test('import: stored project round-trips', () => {
   assert.deepEqual(readImport(storage), { name: 'a.revuzz', text: '{"Layers":[]}', shaders: { 'x.frag': 'src' } });
   writeImport(storage, null);
   assert.equal(readImport(storage), null);
+});
+
+test('import: only the shaders a project uses are kept', () => {
+  const imp = { name: 'a.revuzz', shaders: { 'old.frag': '0' },
+    text: JSON.stringify({ Layers: [{ Shader: 'pack/kali2d.frag' }, { Shader: 'bloom.frag' }, { Shader: 'old.frag' }, {}] }) };
+  assert.deepEqual([...shaderNames(imp.text)], ['kali2d.frag', 'bloom.frag', 'old.frag']);
+  assert.deepEqual(addShaders(imp, { 'kali2d.frag': 'k', 'unused.frag': 'u' }), ['kali2d.frag']);
+  assert.deepEqual(imp.shaders, { 'old.frag': '0', 'kali2d.frag': 'k' });
+  assert.equal(shaderNames('nope').size, 0);
 });

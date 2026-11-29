@@ -37,23 +37,23 @@ async function load() {
     return sources[f];
   };
   await Promise.all(['composite.frag', 'present.frag'].map(get));
-  const layers = [];
+  const layers = [], missingFiles = new Set();
   for (const l of parsed.layers) {
     const src = await get(l.shader);
-    if (src === null) { skipped.push({ name: l.name, reason: `${l.shader} isn't built in: import it together with the project` }); continue; }
+    if (src === null) { missingFiles.add(l.shader); skipped.push({ name: l.name, reason: `${l.shader} hasn't been added` }); continue; }
     let missing;
     try { missing = missingUniforms(src); } catch { skipped.push({ name: l.name, reason: `${l.shader} has a broken @revuzz header` }); continue; }
     if (missing.length) { skipped.push({ name: l.name, reason: `${l.shader} needs ${missing.slice(0, 3).join(', ')}${missing.length > 3 ? ', …' : ''}, which the browser port doesn't have yet` }); continue; }
     layers.push(l);
   }
   for (const s of skipped) console.warn(`[revuzz] skipped layer ${s.name}: ${s.reason}`);
-  return { name, layers, skipped, total: parsed.layers.length + parsed.skipped.length, sources, engine: MappingEngine.fromProject(parsed.project) };
+  return { name, layers, skipped, missingFiles: [...missingFiles], total: parsed.layers.length + parsed.skipped.length, sources, engine: MappingEngine.fromProject(parsed.project) };
 }
 
 let project;
 try { project = await load(); } catch (e) {
   console.error('[revuzz] could not load the project:', e);
-  project = { name: imported?.name ?? asked ?? 'demo.revuzz', layers: [], skipped: [], total: 0, sources: null, engine: new MappingEngine(), error: e };
+  project = { name: imported?.name ?? asked ?? 'demo.revuzz', layers: [], skipped: [], missingFiles: [], total: 0, sources: null, engine: new MappingEngine(), error: e };
 }
 
 // For the panel: what loaded, and what was left out and why.
@@ -63,6 +63,7 @@ export const info = {
   text: project.error ? `${project.name}: ${project.error.message}`
     : `${project.name}: ${project.layers.length} of ${project.total} layers drawn`,
   skipped: project.skipped.map((s) => `${s.name}: ${s.reason}`),
+  missingFiles: project.missingFiles,          // shaders to add with the panel's "add shaders…"
   bad: !!project.error || project.layers.length === 0,
 };
 

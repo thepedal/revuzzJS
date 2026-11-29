@@ -19,7 +19,19 @@
     <span id="status" class="bad">connecting…</span>
   </header>
   <div id="song">no transport data</div>
-  <div id="sceneInfo" hidden><span></span> <button id="sceneInfoWhy" title="Show the layers that were left out">why?</button> <button id="sceneInfoDemo" title="Forget the imported project and show the demo">demo</button><ul hidden></ul></div>
+  <div id="sceneInfo" hidden>
+    <span id="sceneInfoText"></span>
+    <button id="sceneInfoWhy" title="Show the layers that were left out">why?</button>
+    <button id="sceneInfoDemo" title="Forget the imported project and show the demo">demo</button>
+    <div id="sceneInfoMissing" hidden>
+      <span></span>
+      <button id="shaderAdd" title="Pick the missing .frag files">add shaders…</button>
+      <button id="shaderAddDir" title="Pick the project's shaders folder; only the shaders this project uses are kept">add folder…</button>
+      <input type="file" id="shaderFile" accept=".frag" multiple hidden>
+      <input type="file" id="shaderDir" webkitdirectory hidden>
+    </div>
+    <ul hidden></ul>
+  </div>
   <table id="routes"></table>
   <div class="row">
     <label><input type="checkbox" id="smooth" checked> smoothing <kbd>S</kbd></label>

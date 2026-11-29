@@ -2,7 +2,7 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden;
   font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #cdd3de; }
 canvas { display: block; width: 100vw; height: 100vh; }
 #panel { position: fixed; top: 10px; left: 10px; width: 440px; max-height: calc(100vh - 20px);
-  overflow: auto; background: rgba(12, 14, 20, 0.82); border: 1px solid #2a2f3a; border-radius: 6px;
+  overflow-x: hidden; overflow-y: auto; background: rgba(12, 14, 20, 0.82); border: 1px solid #2a2f3a; border-radius: 6px;
   padding: 8px 10px; backdrop-filter: blur(4px); }
 #panel.hidden { display: none; }
 header { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; }
@@ -14,7 +14,7 @@ td { padding: 2px 3px; vertical-align: middle; }
 tr.sel td:first-child { color: #ffd873; }
 tr.sel { background: rgba(255, 216, 115, 0.07); }
 tr.unrouted .bar i { background: #3a3f4a; }
-td.name { width: 70px; white-space: nowrap; cursor: pointer; }
+td.name { width: 70px; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .bar { width: 70px; height: 8px; background: #1a1d24; position: relative; }
 .bar i { position: absolute; left: 0; top: 0; bottom: 0; background: #8c9ab3; }
 tr.sel .bar i { background: #ffd873; }
@@ -38,5 +38,7 @@ kbd { border: 1px solid #3a3f4a; border-radius: 2px; padding: 0 3px; font: inher
 #presetMsg { color: #8a93a5; min-height: 1.4em; }
 #presetMsg.bad { color: #e07a6a; } #presetMsg.ok { color: #7fd38a; }
 #sceneInfo { color: #8a93a5; margin-bottom: 6px; }
-#sceneInfo.bad span { color: #e07a6a; }
+#sceneInfo.bad #sceneInfoText { color: #e07a6a; }
+#sceneInfoMissing { margin-top: 4px; color: #e0c06a; overflow-wrap: anywhere; }
+body.drop #panel { outline: 2px dashed #7fd38a; }
 #sceneInfo ul { margin: 4px 0 0; padding-left: 16px; color: #e0c06a; }

@@ -10,11 +10,13 @@ const HEADER = /\/\*@revuzz([\s\S]*?)\*\//;
 // Fixed plumbing shaders (composite.frag, present.frag) have none; they get an empty header.
 export function parseHeader(src) {
   const m = HEADER.exec(src);
-  if (!m) return { kind: null, feedback: false, blend: 'normal', params: [] };
+  if (!m) return { kind: null, feedback: false, aux: false, auxMip: false, blend: 'normal', params: [] };
   const h = JSON.parse(m[1]);
   return {
     kind: h.kind ?? null,
     feedback: !!h.feedback,
+    aux: !!h.aux,          // an invisible precompute: drawn to its own buffer, read by a later layer as uAux
+    auxMip: !!h.auxMip,    // that buffer tiles (repeat wrap) and is mipmapped
     blend: String(h.blend ?? 'normal').toLowerCase(),
     params: Array.isArray(h.params) ? h.params : [],
   };
@@ -28,7 +30,7 @@ export const FORWARD_KINDS = new Set(['generator', 'effect']);
 // Uniforms the stack sets on every layer, as ReVuzz's Layer.Apply does for forward layers.
 // A shader that declares something else outside its params (uCamPos, uEnvMap, uVideo, ...) needs
 // engine state this port doesn't have yet.
-export const STANDARD_UNIFORMS = new Set(['uTime', 'uBeat', 'uBar', 'uResolution', 'uPrevious', 'uFeedback']);
+export const STANDARD_UNIFORMS = new Set(['uTime', 'uBeat', 'uBar', 'uResolution', 'uPrevious', 'uFeedback', 'uAux', 'uHasAux']);
 
 export function declaredUniforms(src) {
   const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
