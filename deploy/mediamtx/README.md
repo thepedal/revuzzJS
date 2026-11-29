@@ -35,14 +35,18 @@ You need: Debian 12 or newer, root, and DNS for `mtx.colonycollapse.net` pointin
 reached the outside world with `getent hosts mtx.colonycollapse.net` before you start, because
 Let's Encrypt needs it.
 
-Copy this folder to the server and run the script:
+Clone the repo on the server and run the script:
 
 ```bash
-scp -r deploy/mediamtx you@mtx.colonycollapse.net:
 ssh you@mtx.colonycollapse.net
-cd mediamtx
+git clone https://github.com/thepedal/revuzzJS.git
+cd revuzzJS/deploy/mediamtx
 sudo ./setup.sh mtx.colonycollapse.net you@example.org   # email for certificate expiry notices; optional
 ```
+
+If you copy the folder from a Windows checkout made before `.gitattributes` was added, the files
+may have Windows line endings and the script fails with `bash\r: No such file or directory`.
+Strip them first: `sed -i 's/\r$//' setup.sh mediamtx.yml mediamtx.service nginx/*.conf www/index.html`.
 
 It ends by printing the OBS settings, including the publish password. **Copy the password then**:
 only its hash is stored, so it is not shown again. (To set a new one, see the comment at the top of
