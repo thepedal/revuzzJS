@@ -24,12 +24,28 @@
     <label><input type="checkbox" id="smooth" checked> smoothing <kbd>S</kbd></label>
     <button id="reset" title="Forget saved routing and auto-route again">auto-route</button>
   </div>
+  <fieldset id="presets">
+    <legend>presets <kbd>P</kbd></legend>
+    <div class="row">
+      <select id="preset" title="recall a preset (P / Shift+P)"></select>
+      <input id="presetName" placeholder="name, e.g. the song" maxlength="80" spellcheck="false">
+      <button id="presetSave" title="Save every scene's routing and the current scene under this name">save</button>
+    </div>
+    <div class="row">
+      <button id="presetDelete" title="Delete the selected preset">delete</button>
+      <button id="presetExport" title="Download the selected preset (or the current routing) as a .json file">export</button>
+      <button id="presetExportAll" title="Download every preset in one .json file">export all</button>
+      <button id="presetImport" title="Load presets from .json files">import…</button>
+      <input type="file" id="presetFile" accept=".json,application/json" multiple hidden>
+    </div>
+    <div id="presetMsg"></div>
+  </fieldset>
   <details id="sourcesBox">
     <summary>sources (<span id="srcCount">0</span>) <kbd>L</kbd></summary>
     <ul id="sources"></ul>
   </details>
   <footer>
-    <kbd>N</kbd> scene · <kbd>1</kbd>–<kbd id="targetKeys">6</kbd> target · <kbd>[</kbd><kbd>]</kbd> source · <kbd>+</kbd><kbd>-</kbd> gain ·
+    <kbd>N</kbd> scene · <kbd>P</kbd> preset · <kbd>1</kbd>–<kbd id="targetKeys">6</kbd> target · <kbd>[</kbd><kbd>]</kbd> source · <kbd>+</kbd><kbd>-</kbd> gain ·
     <kbd>0</kbd> clear · <kbd>H</kbd> hide · <kbd>F</kbd> fullscreen
   </footer>
 </aside>

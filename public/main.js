@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { decodePacket } from './osc.js';
 import { Router, SONG, short } from './routing.js';
+import * as presets from './presets.js';
 import * as shader from './scenes/shader.js';
 import * as tunnel from './scenes/tunnel.js';
 import * as terrain from './scenes/terrain.js';
@@ -21,6 +22,7 @@ for (const s of SCENES) {
   s.router = new Router(s.mod.routes, saved);
 }
 const persist = () => localStorage.setItem(cur.store, JSON.stringify(router.save()));
+const persistAll = () => { for (const s of SCENES) localStorage.setItem(s.store, JSON.stringify(s.router.save())); };
 
 const fromHash = SCENES.findIndex((s) => s.id === location.hash.slice(1));
 let cur = SCENES[fromHash >= 0 ? fromHash : Math.max(0, SCENES.findIndex((s) => s.id === localStorage.getItem(SCENE_STORE)))];
@@ -98,6 +100,8 @@ const $smooth = document.getElementById('smooth');
 const $keys = document.getElementById('targetKeys');
 let sel = 0;
 let rows = {};
+// Addresses come off the wire and out of imported preset files, so escape them before innerHTML.
+const esc = (x) => String(x).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 function buildRoutes() {
   $routes.replaceChildren();
@@ -106,9 +110,9 @@ function buildRoutes() {
   router.targets.forEach((t, i) => {
     const tr = document.createElement('tr');
     const opts = ['<option value="">— none —</option>']
-      .concat(router.sources.map((a) => `<option value="${a}">${short(a)}</option>`));
+      .concat(router.sources.map((a) => `<option value="${esc(a)}">${esc(short(a))}</option>`));
     const src = router.route[t].src;
-    if (src && !router.sources.includes(src)) opts.push(`<option value="${src}">${short(src)} (waiting)</option>`);
+    if (src && !router.sources.includes(src)) opts.push(`<option value="${esc(src)}">${esc(short(src))} (waiting)</option>`);
     tr.innerHTML = `<td class="name" title="${help[t] || ''}">${i + 1} ${t}</td>
       <td><div class="bar"><i></i></div></td>
       <td><select>${opts.join('')}</select></td>
@@ -127,7 +131,7 @@ function buildRoutes() {
   $keys.textContent = Math.min(9, router.targets.length);   // later targets: click the name
   $sources.replaceChildren(...router.sources.map((a) => {
     const li = document.createElement('li');
-    li.innerHTML = `<span title="${a}"></span><span></span>`;
+    li.innerHTML = `<span title="${esc(a)}"></span><span></span>`;
     li.firstChild.textContent = short(a);
     li.dataset.addr = a;
     return li;
@@ -137,6 +141,122 @@ function buildRoutes() {
 
 $smooth.onchange = () => { router.smooth = $smooth.checked; persist(); };
 document.getElementById('reset').onclick = () => { router.reset(); persist(); buildRoutes(); };
+
+// ---- presets ------------------------------------------------------------------------------
+// A preset holds every scene's routing plus the scene choice. Saved in localStorage, and exported
+// or imported as .json files so they survive a browser reset and can sit next to the song.
+const library = new presets.Library(localStorage);
+const ACTIVE_STORE = 'revuzzjs.preset.active';
+const $preset = document.getElementById('preset');
+const $presetName = document.getElementById('presetName');
+const $presetMsg = document.getElementById('presetMsg');
+const $presetFile = document.getElementById('presetFile');
+let active = library.has(localStorage.getItem(ACTIVE_STORE)) ? localStorage.getItem(ACTIVE_STORE) : '';
+let msgTimer = 0;
+
+function presetMsg(text, cls = '') {
+  $presetMsg.textContent = text;
+  $presetMsg.className = cls;
+  clearTimeout(msgTimer);
+  if (text) msgTimer = setTimeout(() => presetMsg(''), 6000);
+}
+
+function setActive(name) {
+  active = name || '';
+  if (active) localStorage.setItem(ACTIVE_STORE, active); else localStorage.removeItem(ACTIVE_STORE);
+  buildPresets();
+}
+
+function buildPresets() {
+  const names = library.names();
+  $preset.replaceChildren(new Option(names.length ? '— recall —' : '— none saved —', ''),
+    ...names.map((n) => new Option(n, n)));
+  $preset.value = active;
+  if (active && document.activeElement !== $presetName) $presetName.value = active;
+}
+
+function recall(name) {
+  const p = library.get(name);
+  if (!p) return;
+  const id = presets.apply(p, SCENES);
+  persistAll();
+  setActive(p.name);
+  $presetName.value = p.name;
+  const i = SCENES.findIndex((s) => s.id === id);
+  setScene(i >= 0 ? i : SCENES.indexOf(cur));     // also rebuilds the panel for the new routing
+  const waiting = SCENES.reduce((n, s) => n + s.router.targets.filter((t) => {
+    const src = s.router.route[t].src; return src && !s.router.sources.includes(src); }).length, 0);
+  presetMsg(`recalled "${p.name}"` + (waiting ? ` · ${waiting} source${waiting > 1 ? 's' : ''} waiting` : ''), 'ok');
+}
+
+function save() {
+  const name = presets.cleanName($presetName.value) || active;
+  if (!name) { presetMsg('type a name first', 'bad'); $presetName.focus(); return; }
+  if (library.has(name) && name !== active && !confirm(`Replace the preset "${name}"?`)) return;
+  library.put(presets.capture(name, SCENES, cur.id));
+  setActive(name);
+  $presetName.value = name;
+  presetMsg(`saved "${name}"`, 'ok');
+}
+
+function download(text, filename) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+$preset.onchange = () => { if ($preset.value) recall($preset.value); else setActive(''); $preset.blur(); };
+$presetName.onkeydown = (e) => { if (e.key === 'Enter') { save(); $presetName.blur(); } else if (e.key === 'Escape') $presetName.blur(); };
+document.getElementById('presetSave').onclick = save;
+document.getElementById('presetDelete').onclick = () => {
+  if (!active) { presetMsg('pick a preset to delete', 'bad'); return; }
+  if (!confirm(`Delete the preset "${active}"? Export it first if you may want it back.`)) return;
+  library.remove(active);
+  presetMsg(`deleted "${active}"`);
+  setActive('');
+  $presetName.value = '';
+};
+document.getElementById('presetExport').onclick = () => {
+  // With nothing selected, export what's on screen now, under the typed name if there is one.
+  const p = library.get(active) ?? presets.capture(presets.cleanName($presetName.value) || 'current routing', SCENES, cur.id);
+  download(presets.toFile(p), presets.fileName(p.name));
+  presetMsg(`exported "${p.name}"`, 'ok');
+};
+document.getElementById('presetExportAll').onclick = () => {
+  const names = library.names();
+  if (!names.length) { presetMsg('no saved presets to export', 'bad'); return; }
+  download(presets.toFile(names.map((n) => library.get(n))), 'revuzzjs-presets.revuzz.json');
+  presetMsg(`exported ${names.length} preset${names.length > 1 ? 's' : ''}`, 'ok');
+};
+document.getElementById('presetImport').onclick = () => $presetFile.click();
+$presetFile.onchange = async () => {
+  const added = [], errors = [];
+  for (const f of $presetFile.files) {
+    try {
+      const { presets: list, errors: bad } = presets.parseFile(await f.text());
+      for (const p of list) added.push(library.put(p).name);
+      errors.push(...bad.map((m) => `${f.name}: ${m}`));
+    } catch (e) { errors.push(`${f.name}: ${e.message}`); }
+  }
+  $presetFile.value = '';
+  if (added.length === 1 && !errors.length) { recall(added[0]); presetMsg(`imported and recalled "${added[0]}"`, 'ok'); return; }
+  buildPresets();
+  const text = [added.length ? `imported ${added.length}: ${added.join(', ')}` : '', ...errors].filter(Boolean).join(' · ');
+  presetMsg(text || 'nothing imported', errors.length ? 'bad' : 'ok');
+  if (errors.length) console.warn('preset import:', errors);
+};
+
+function cyclePreset(step) {
+  const names = library.names();
+  if (!names.length) { presetMsg('no saved presets'); return; }
+  const i = names.indexOf(active);
+  recall(names[(((i < 0 ? (step > 0 ? -1 : 0) : i) + step) % names.length + names.length) % names.length]);
+}
+buildPresets();
 
 let pps = 0;
 setInterval(() => { pps = packets; packets = 0; }, 1000);
@@ -172,11 +292,12 @@ function updatePanel(shown) {
 
 // ---- keys (same as shader.py, plus H, F and N) -------------------------------------------
 addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'SELECT' || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT' || e.ctrlKey || e.metaKey || e.altKey) return;
   const t = router.targets[sel];
   const k = e.key;
   if (k >= '1' && k <= '9') { if (Number(k) <= router.targets.length) sel = Number(k) - 1; }
   else if (k === 'n' || k === 'N') setScene(SCENES.indexOf(cur) + (e.shiftKey ? -1 : 1));
+  else if (k === 'p' || k === 'P') cyclePreset(e.shiftKey ? -1 : 1);
   else if (k === ']' || k === '}') { router.cycle(t, 1); persist(); buildRoutes(); }
   else if (k === '[' || k === '{') { router.cycle(t, -1); persist(); buildRoutes(); }
   else if (k === '+' || k === '=') { router.scaleGain(t, 1.25); persist(); }
