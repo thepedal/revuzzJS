@@ -37,3 +37,6 @@ kbd { border: 1px solid #3a3f4a; border-radius: 2px; padding: 0 3px; font: inher
 #presetName { flex: 1; min-width: 0; background: #151820; color: inherit; border: 1px solid #2a2f3a; font: inherit; padding: 0 4px; }
 #presetMsg { color: #8a93a5; min-height: 1.4em; }
 #presetMsg.bad { color: #e07a6a; } #presetMsg.ok { color: #7fd38a; }
+#sceneInfo { color: #8a93a5; margin-bottom: 6px; }
+#sceneInfo.bad span { color: #e07a6a; }
+#sceneInfo ul { margin: 4px 0 0; padding-left: 16px; color: #e0c06a; }

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseHeader, toWebGL2, declaredUniforms, missingUniforms, routableParams } from '../public/revuzz/glsl.js';
-import { parseProject, blendCode } from '../public/revuzz/project.js';
+import { parseProject, blendCode, classifyImport, readImport, writeImport } from '../public/revuzz/project.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const shaders = path.join(here, '..', 'public', 'revuzz', 'shaders');
@@ -69,4 +69,25 @@ test('demo project loads and every shader exists', () => {
 
 test('blend codes match ReVuzz BlendMode', () => {
   assert.deepEqual(['Normal', 'Add', 'Multiply', 'Screen', 'nope'].map(blendCode), [0, 1, 2, 3, 0]);
+});
+
+test('import: tells projects, shaders, sidecars and presets apart', () => {
+  assert.equal(classifyImport('song.revuzz', '{"Version":1,"Layers":[]}').kind, 'project');
+  assert.equal(classifyImport('old.json', '{"Layers":[{"Shader":"disc.frag"}]}').kind, 'project');
+  assert.equal(classifyImport('mine.FRAG', 'void main(){}').kind, 'shader');
+  const side = classifyImport('sprawl2026.revuzz.nodes.json', '{"nodes":[]}');
+  assert.equal(side.kind, 'sidecar');
+  assert.match(side.hint, /Pick sprawl2026\.revuzz instead/);
+  assert.equal(classifyImport('p.revuzz.json', '{"format":"revuzzjs.preset"}').kind, 'other');
+  assert.equal(classifyImport('x.json', 'not json').kind, 'other');
+});
+
+test('import: stored project round-trips', () => {
+  const store = new Map();
+  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) };
+  assert.equal(readImport(storage), null);
+  writeImport(storage, { name: 'a.revuzz', text: '{"Layers":[]}', shaders: { 'x.frag': 'src' } });
+  assert.deepEqual(readImport(storage), { name: 'a.revuzz', text: '{"Layers":[]}', shaders: { 'x.frag': 'src' } });
+  writeImport(storage, null);
+  assert.equal(readImport(storage), null);
 });

@@ -7,6 +7,7 @@ import * as tunnel from './scenes/tunnel.js';
 import * as terrain from './scenes/terrain.js';
 import * as particles from './scenes/particles.js';
 import * as revuzz from './scenes/revuzz.js';
+import { classifyImport, readImport, writeImport } from './revuzz/project.js';
 
 // ---- scenes -------------------------------------------------------------------------------
 // To add a scene: write public/scenes/<id>.js exporting `routes` and `create(renderer)`
@@ -90,9 +91,36 @@ function setScene(i) {
   localStorage.setItem(SCENE_STORE, cur.id);
   history.replaceState(null, '', '#' + cur.id);
   $scene.value = cur.id;
-  sel = Math.min(sel, router.targets.length - 1);
+  sel = Math.max(0, Math.min(sel, router.targets.length - 1));
   $smooth.checked = router.smooth;
+  showSceneInfo();
   buildRoutes();
+}
+
+// ---- scene info (the ReVuzz scene: which project loaded, and what was left out) ---------------
+const $info = document.getElementById('sceneInfo');
+function showSceneInfo() {
+  const info = cur.mod.info;
+  $info.hidden = !info;
+  if (!info) return;
+  $info.className = info.bad ? 'bad' : '';
+  $info.querySelector('span').textContent = info.text + (info.skipped.length ? ` · ${info.skipped.length} left out` : '');
+  const list = $info.querySelector('ul');
+  list.replaceChildren(...info.skipped.map((t) => Object.assign(document.createElement('li'), { textContent: t })));
+  list.hidden = !info.bad;
+  document.getElementById('sceneInfoWhy').hidden = !info.skipped.length;
+  document.getElementById('sceneInfoDemo').hidden = !info.imported;
+}
+document.getElementById('sceneInfoWhy').onclick = () => { const l = $info.querySelector('ul'); l.hidden = !l.hidden; };
+document.getElementById('sceneInfoDemo').onclick = () => { writeImport(localStorage, null); showRevuzz(); };
+
+// The ReVuzz scene reads its project when the page loads, so a new project means a reload.
+const REVUZZ = SCENES.find((s) => s.id === 'revuzz');
+function showRevuzz() {
+  localStorage.removeItem(REVUZZ.store);            // overrides belong to the project they were made on
+  localStorage.setItem(SCENE_STORE, 'revuzz');
+  location.href = location.pathname + '#revuzz';    // also drops any ?revuzz=, which would win over an import
+  location.reload();
 }
 
 // ---- routing panel ------------------------------------------------------------------------
@@ -241,14 +269,33 @@ document.getElementById('presetExportAll').onclick = () => {
 document.getElementById('presetImport').onclick = () => $presetFile.click();
 $presetFile.onchange = async () => {
   const added = [], errors = [];
+  // A ReVuzz project: its .revuzz file, with any of its own .frag shaders picked alongside.
+  let proj = null;
+  const frags = {};
   for (const f of $presetFile.files) {
+    const text = await f.text();
+    const c = classifyImport(f.name, text);
+    if (c.kind === 'shader') { frags[f.name] = text; continue; }
+    if (c.kind === 'project') { proj = { name: f.name, text }; continue; }
+    if (c.kind === 'sidecar') { errors.push(c.hint); continue; }
     try {
-      const { presets: list, errors: bad } = presets.parseFile(await f.text());
+      const { presets: list, errors: bad } = presets.parseFile(text);
       for (const p of list) added.push(library.put(p).name);
       errors.push(...bad.map((m) => `${f.name}: ${m}`));
     } catch (e) { errors.push(`${f.name}: ${e.message}`); }
   }
   $presetFile.value = '';
+  const nFrags = Object.keys(frags).length;
+  if (proj || nFrags) {
+    // Shaders picked on their own are added to the project that's already imported.
+    const imp = proj ? { ...proj, shaders: frags } : readImport(localStorage);
+    if (!imp) errors.push('pick the .revuzz project file together with its .frag shaders');
+    else {
+      if (!proj) Object.assign(imp.shaders, frags);
+      try { writeImport(localStorage, imp); showRevuzz(); return; }
+      catch { errors.push(`${imp.name} and its shaders are too big for the browser's storage`); }
+    }
+  }
   if (added.length === 1 && !errors.length) { recall(added[0]); presetMsg(`imported and recalled "${added[0]}"`, 'ok'); return; }
   buildPresets();
   const text = [added.length ? `imported ${added.length}: ${added.join(', ')}` : '', ...errors].filter(Boolean).join(' · ');
@@ -301,6 +348,7 @@ addEventListener('keydown', (e) => {
   if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT' || e.ctrlKey || e.metaKey || e.altKey) return;
   const t = router.targets[sel];
   const k = e.key;
+  if (!t && '[]{}+-=_0'.includes(k)) return;            // a scene with no targets (an empty ReVuzz project)
   if (k >= '1' && k <= '9') { if (Number(k) <= router.targets.length) sel = Number(k) - 1; }
   else if (k === 'n' || k === 'N') setScene(SCENES.indexOf(cur) + (e.shiftKey ? -1 : 1));
   else if (k === 'p' || k === 'P') cyclePreset(e.shiftKey ? -1 : 1);

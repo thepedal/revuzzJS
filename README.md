@@ -130,8 +130,17 @@ wire yet shows as "(waiting)" and lights up when it arrives. **auto-route** forg
 
 ### ReVuzz project
 
-Loads `public/revuzz/projects/demo.revuzz` (or `?revuzz=<file>.revuzz` from the same folder, for example
-`http://localhost:8080/?revuzz=mine.revuzz#revuzz`). See [ReVuzz projects](#revuzz-projects).
+Shows the demo project until you load your own. To load one, press **import…** in the presets box and
+pick the project's `.revuzz` file. If it uses shaders of its own (anything that isn't one of ReVuzz's
+built-ins), select those `.frag` files from the project's `shaders/` folder in the same dialog. The page
+switches to this scene and reloads with the project, which stays loaded until you import another or press
+**demo**. A line under the transport says how many layers are drawn; **why?** lists the ones left out
+(3D layers, a shader that wasn't picked, or one that needs inputs the browser port lacks). The project
+and its shaders are kept in this browser only. `sprawl.revuzz.nodes.json` is ReVuzz's node-layout file,
+not the project: pick `sprawl.revuzz`.
+
+`?revuzz=<file>.revuzz` loads a project from `public/revuzz/projects/` instead, for example
+`http://localhost:8080/?revuzz=mine.revuzz#revuzz`. See [ReVuzz projects](#revuzz-projects).
 
 The project's own mappings drive its params, with ReVuzz's rules, so nothing is auto-routed here. Every
 float param of every layer is still a target, named `<layer>.<Param>`, and its bar shows where the
@@ -185,8 +194,9 @@ Not yet supported: ReVuzz's 3D layers (geometry, light, camera, projector, simul
 and text slots, and automation tracks. Layers of those kinds are skipped with a note in the browser
 console.
 
-To use your own project, copy the `.revuzz` file into `public/revuzz/projects/` and any shader it uses
-that isn't already there into `public/revuzz/shaders/`.
+To use your own project, import it from the panel (see [the scene](#revuzz-project)). To ship one with
+the page instead, copy the `.revuzz` file into `public/revuzz/projects/` and any shader it uses that isn't
+already there into `public/revuzz/shaders/`.
 
 ## Presets
 

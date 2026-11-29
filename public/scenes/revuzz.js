@@ -1,5 +1,5 @@
 // Scene: a ReVuzz project, drawn with ReVuzz's own shaders and driven by its own mappings. Loads a
-// .revuzz scene file from public/revuzz/projects/ (demo.revuzz, or ?revuzz=<file>.revuzz), fetches each
+// .revuzz scene file (imported from the panel, ?revuzz=<file>.revuzz, or the demo), fetches each
 // layer's .frag from public/revuzz/shaders/, runs the forward layers (generators, effects, feedback)
 // through a port of ReVuzz's layer stack, and plays the project's Mappings and Mixers with ReVuzz's
 // transform rules (public/revuzz/mapping.js), including the built-in lfo/* sources.
@@ -8,29 +8,63 @@
 // overrides the project for that param: it sweeps the param's declared [min, max] as the routed value
 // goes 0..1, like the other scenes. Clear it to hand the param back to the project.
 import { SONG } from '../routing.js';
-import { parseHeader, routableParams } from '../revuzz/glsl.js';
-import { parseProject } from '../revuzz/project.js';
+import { parseHeader, routableParams, missingUniforms } from '../revuzz/glsl.js';
+import { parseProject, readImport } from '../revuzz/project.js';
 import { createStack, fetchShader } from '../revuzz/stack.js';
 import { MappingEngine, Waveforms, sources, ENABLE_PARAM, colorComponent, withComponent } from '../revuzz/mapping.js';
 
-const file = new URLSearchParams(location.search).get('revuzz') || 'demo.revuzz';
-const safe = /^[\w.-]+\.revuzz$/.test(file) ? file : 'demo.revuzz';
+// Which project: ?revuzz=<file>.revuzz from public/revuzz/projects/, else one imported with the panel's
+// import… button (kept in localStorage, with any .frag files picked alongside it), else the demo.
+const asked = new URLSearchParams(location.search).get('revuzz');
+const imported = asked ? null : readImport(localStorage);
 
 async function load() {
-  const res = await fetch(new URL(`../revuzz/projects/${safe}`, import.meta.url));
-  if (!res.ok) throw new Error(`${safe}: ${res.status}`);
-  const { layers, skipped, project } = parseProject(await res.text());
+  let text, name;
+  if (imported) { text = imported.text; name = imported.name; }
+  else {
+    name = asked && /^[\w.-]+\.revuzz$/.test(asked) ? asked : 'demo.revuzz';
+    const res = await fetch(new URL(`../revuzz/projects/${name}`, import.meta.url));
+    if (!res.ok) throw new Error(`${name}: ${res.status}`);
+    text = await res.text();
+  }
+  const parsed = parseProject(text);
+  const skipped = [...parsed.skipped];
+  // A shader imported with the project wins over the built-in of the same name, as a project's own
+  // shaders/ folder does in ReVuzz.
+  const sources = {};
+  const get = async (f) => {
+    if (!(f in sources)) sources[f] = imported?.shaders[f] ?? await fetchShader(f).catch(() => null);
+    return sources[f];
+  };
+  await Promise.all(['composite.frag', 'present.frag'].map(get));
+  const layers = [];
+  for (const l of parsed.layers) {
+    const src = await get(l.shader);
+    if (src === null) { skipped.push({ name: l.name, reason: `${l.shader} isn't built in: import it together with the project` }); continue; }
+    let missing;
+    try { missing = missingUniforms(src); } catch { skipped.push({ name: l.name, reason: `${l.shader} has a broken @revuzz header` }); continue; }
+    if (missing.length) { skipped.push({ name: l.name, reason: `${l.shader} needs ${missing.slice(0, 3).join(', ')}${missing.length > 3 ? ', …' : ''}, which the browser port doesn't have yet` }); continue; }
+    layers.push(l);
+  }
   for (const s of skipped) console.warn(`[revuzz] skipped layer ${s.name}: ${s.reason}`);
-  const files = new Set(['composite.frag', 'present.frag', ...layers.map((l) => l.shader)]);
-  const sources = Object.fromEntries(await Promise.all([...files].map(async (f) => [f, await fetchShader(f)])));
-  return { layers, sources, engine: MappingEngine.fromProject(project) };
+  return { name, layers, skipped, total: parsed.layers.length + parsed.skipped.length, sources, engine: MappingEngine.fromProject(parsed.project) };
 }
 
 let project;
 try { project = await load(); } catch (e) {
   console.error('[revuzz] could not load the project:', e);
-  project = { layers: [], sources: null, engine: new MappingEngine(), error: e };
+  project = { name: imported?.name ?? asked ?? 'demo.revuzz', layers: [], skipped: [], total: 0, sources: null, engine: new MappingEngine(), error: e };
 }
+
+// For the panel: what loaded, and what was left out and why.
+export const info = {
+  name: project.name,
+  imported: !!imported,
+  text: project.error ? `${project.name}: ${project.error.message}`
+    : `${project.name}: ${project.layers.length} of ${project.total} layers drawn`,
+  skipped: project.skipped.map((s) => `${s.name}: ${s.reason}`),
+  bad: !!project.error || project.layers.length === 0,
+};
 
 const label = (p) => p.name.replace(/^u/, '');
 const TARGETS = project.sources ? project.layers.flatMap((l) =>

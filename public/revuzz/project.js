@@ -42,3 +42,37 @@ export function parseProject(json) {
   }
   return { layers, skipped, project: p };
 }
+
+// ---- importing a project from the page ---------------------------------------------------------
+
+export const IMPORT_STORE = 'revuzzjs.revuzz.import';
+
+// What a file picked in the import dialog is, from its name and text:
+//   { kind: 'project', data }   a .revuzz scene file (any JSON with a Layers list)
+//   { kind: 'shader' }          a .frag
+//   { kind: 'sidecar', hint }   ReVuzz's <project>.revuzz.nodes.json node-layout file, which holds no scene
+//   { kind: 'other' }           anything else (a ReVuzzJS preset, or not for us)
+export function classifyImport(name, text) {
+  const lower = String(name).toLowerCase();
+  if (lower.endsWith('.frag')) return { kind: 'shader' };
+  if (lower.endsWith('.nodes.json')) {
+    return { kind: 'sidecar', hint: `${name} is ReVuzz's node-layout file, not the project. Pick ${name.slice(0, -'.nodes.json'.length)} instead` };
+  }
+  let data;
+  try { data = JSON.parse(text); } catch { return { kind: 'other' }; }
+  if (data && typeof data === 'object' && !Array.isArray(data) && Array.isArray(data.Layers)) return { kind: 'project', data };
+  return { kind: 'other' };
+}
+
+// The stored import: { name, text, shaders: { 'x.frag': '<glsl>' } }, or null.
+export function readImport(storage) {
+  try {
+    const v = JSON.parse(storage.getItem(IMPORT_STORE));
+    if (v && typeof v.text === 'string') return { name: String(v.name ?? 'project'), text: v.text, shaders: { ...(v.shaders ?? {}) } };
+  } catch {}
+  return null;
+}
+
+export function writeImport(storage, imp) {
+  if (imp) storage.setItem(IMPORT_STORE, JSON.stringify(imp)); else storage.removeItem(IMPORT_STORE);
+}
