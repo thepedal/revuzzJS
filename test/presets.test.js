@@ -5,12 +5,14 @@ import * as presets from '../public/presets.js';
 import { routes as shaderRoutes } from '../public/scenes/shader.js';
 import { routes as tunnelRoutes } from '../public/scenes/tunnel.js';
 import { routes as terrainRoutes } from '../public/scenes/terrain.js';
+import { routes as particleRoutes } from '../public/scenes/particles.js';
 
 const feed = (r, pairs) => pairs.forEach(([a, v]) => r.onMessage(a, [v], performance.now()));
 const makeScenes = () => [
   { id: 'shader', router: new Router(shaderRoutes) },
   { id: 'tunnel', router: new Router(tunnelRoutes) },
   { id: 'terrain', router: new Router(terrainRoutes) },
+  { id: 'particles', router: new Router(particleRoutes) },
 ];
 const SONG_A = [['/rebuzz/tap/master/rms', 0.2], ['/rebuzz/tap/master/onset', 1], ['/rebuzz/song/bar', 0.3],
   ['/rebuzz/param/filter/cutoff', 0.5], ['/rebuzz/param/filter/res', 0.4]];
@@ -30,10 +32,12 @@ test('a preset captures every scene and the scene choice, and recalls them', () 
   a[0].router.scaleGain('HUE', 2);
   a[1].router.smooth = false;
   a[2].router.setSource('B7', '/rebuzz/param/filter/cutoff');
+  a[3].router.setSource('HUE', '/rebuzz/param/filter/res');
+  a[3].router.scaleGain('LOW', 0.5);
   const p = presets.capture('  Song   A ', a, 'tunnel', new Date('2026-11-29T00:00:00Z'));
   assert.equal(p.name, 'Song A');
   assert.equal(p.scene, 'tunnel');
-  assert.deepEqual(Object.keys(p.scenes), ['shader', 'tunnel', 'terrain']);
+  assert.deepEqual(Object.keys(p.scenes), ['shader', 'tunnel', 'terrain', 'particles']);
 
   // Through a file and back, into fresh routers that see the same song.
   const { presets: [q], errors } = presets.parseFile(presets.toFile(p));
@@ -42,10 +46,12 @@ test('a preset captures every scene and the scene choice, and recalls them', () 
   feedAll(b, SONG_A);
   b[0].router.setSource('HUE', null);
   assert.equal(presets.apply(q, b), 'tunnel');
-  for (let i = 0; i < 3; i++) assert.deepEqual(srcs(b[i].router), srcs(a[i].router));
+  for (let i = 0; i < 4; i++) assert.deepEqual(srcs(b[i].router), srcs(a[i].router));
   assert.equal(b[0].router.route.HUE.gain, 2);
   assert.equal(b[1].router.smooth, false);
   assert.equal(b[2].router.route.B7.manual, true);
+  assert.equal(b[3].router.route.HUE.src, '/rebuzz/param/filter/res');
+  assert.equal(b[3].router.route.LOW.gain, a[3].router.route.LOW.gain);
 });
 
 test('recalling into a song without those addresses keeps them routed (waiting) and auto-routes the rest', () => {
