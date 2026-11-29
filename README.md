@@ -131,19 +131,22 @@ wire yet shows as "(waiting)" and lights up when it arrives. **auto-route** forg
 ### ReVuzz project
 
 Loads `public/revuzz/projects/demo.revuzz` (or `?revuzz=<file>.revuzz` from the same folder, for example
-`http://localhost:8080/?revuzz=mine.revuzz#revuzz`). See [ReVuzz projects](#revuzz-projects). Every float
-param of every layer is a target named `<layer>.<Param>`. An unrouted param sits at its base value from
-the project; a routed one sweeps the param's declared min..max as the routed value goes 0..1.
+`http://localhost:8080/?revuzz=mine.revuzz#revuzz`). See [ReVuzz projects](#revuzz-projects).
 
-The demo stacks plasma, a disc, zoom trails, an RGB split, a vignette and the AgX tonemap.
+The project's own mappings drive its params, with ReVuzz's rules, so nothing is auto-routed here. Every
+float param of every layer is still a target, named `<layer>.<Param>`, and its bar shows where the
+project has put it. A target the project maps reads "project mapping" in its dropdown. Pick a source
+there to override the project for that param: it then sweeps the param's declared min..max as the routed
+value goes 0..1. Clear it (`0` or ×) to hand the param back to the project.
 
-| Target | Default source |
+The demo stacks plasma, a disc, zoom trails, an RGB split, a vignette and the AgX tonemap. Its mappings:
+
+| Param | Driven by |
 |---|---|
-| disc.Level | first tap `rms` (gain ×3.5) |
-| trails.Level, rgb.Amount | tap `onset`, else `song/beat` |
-| trails.Rotate | `song/bar` (not smoothed) |
-| plasma.Speed | first exported param |
-| the rest | unrouted, at their base |
+| disc `uLevel`, trails `uLevel` | the first tap `rms` to arrive (auto-discover), with a short release |
+| rgb `uAmount` | `song/beat`, inverted and raised to a power, so it kicks on each beat and decays |
+| trails `uRotate` | `lfo/sine`, swinging both ways |
+| plasma `uSpeed`, plasma `uColorB` hue | a mixer on `lfo/triangle`; the hue send is half a cycle out of phase |
 
 ## ReVuzz projects
 
@@ -160,9 +163,27 @@ Shaders work in linear HDR, so end a stack with `tonemap_agx.frag` or `tonemap_a
 Every layer gets `uTime`, `uBeat` and `uBar` (from `/rebuzz/song/`), `uResolution`, `uPrevious` and
 `uFeedback`.
 
+`public/revuzz/mapping.js` ports ReVuzz's mapping rules, so a project's `Mappings` and `Mixers` play
+back as authored:
+
+- the transform, in ReVuzz's order: gain and offset, curve (linear, exponential, logarithmic), attack and
+  release smoothing, clamp, invert, and the gate with hysteresis
+- the per-mapping phase offset, for the LFOs and the `song/beat` and `song/bar` ramps
+- the maths chain: Invert, Rectify, Power, Steps, Wrap, Fold, Sine, Smooth, Threshold, and the
+  second-source ops (× + − min max)
+- mixers (one input, many sends), auto-discover (first tap `rms`), and the ×3.5 default gain for tap
+  `rms` and `peak`
+- the built-in sources `lfo/sine`, `lfo/triangle`, `lfo/saw`, `lfo/square` and `lfo/random`, at ReVuzz's
+  default rates (ReVuzz doesn't save LFO rates in the project)
+- targets: a float param (clamped to its declared min..max), a layer's On/Off (`@enabled`), and one HSV
+  component of a colour param (`uTint@h`, `@s`, `@v`)
+
+Each frame every param goes back to its base, then mappings run in project order, so the last mapping on
+a param wins, as in ReVuzz.
+
 Not yet supported: ReVuzz's 3D layers (geometry, light, camera, projector, simulate), textures, video
-and text slots, and the project's mappings, mixers and automation. Layers of those kinds are skipped
-with a note in the browser console, and routing comes from ReVuzzJS's own panel instead.
+and text slots, and automation tracks. Layers of those kinds are skipped with a note in the browser
+console.
 
 To use your own project, copy the `.revuzz` file into `public/revuzz/projects/` and any shader it uses
 that isn't already there into `public/revuzz/shaders/`.
@@ -214,5 +235,5 @@ the top are dimmed when no `/rebuzz/song` data is arriving.
   To add a scene, copy one, then list it in `SCENES` at the top of `main.js`.
 - `public/revuzz/`: ReVuzz shaders, projects and the layer stack that runs them (see [ReVuzz projects](#revuzz-projects)).
 - `tools/fake-rebuzz.js`: test sender.
-- `npm test`: decoder, routing, preset and ReVuzz loader tests.
+- `npm test`: decoder, routing, preset, ReVuzz loader and ReVuzz mapping tests.
 - `deploy/mediamtx/`: config and setup script for streaming to remote viewers through MediaMTX.

@@ -35,7 +35,7 @@ test('finds uniforms, including comma lists', () => {
 });
 
 test('every shipped shader needs only params and standard uniforms', () => {
-  for (const f of fs.readdirSync(shaders)) {
+  for (const f of fs.readdirSync(shaders).filter((x) => x.endsWith('.frag'))) {
     if (f === 'composite.frag' || f === 'present.frag') continue;
     const src = read(f), h = parseHeader(src);
     assert.ok(['generator', 'effect'].includes(h.kind), `${f}: ${h.kind}`);

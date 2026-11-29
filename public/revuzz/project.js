@@ -2,8 +2,8 @@
 // and keep the layers this browser port can draw. No DOM or three.js here, so it can be unit tested.
 //
 // What's used:     Layers[].Name, Shader, Kind, Blend, Opacity, Enabled, Feedback, ParamBases, ColorBases
-// What's ignored:  Mappings, Mixers and Automation (routing here is ReVuzzJS's own, for now),
-//                  textures, video and text slots, and every 3D layer kind.
+// Mappings and Mixers are read by mapping.js from the same file (parseProject returns it as `project`).
+// What's ignored:  Automation, textures, video and text slots, and every 3D layer kind.
 
 import { FORWARD_KINDS } from './glsl.js';
 
@@ -14,7 +14,7 @@ export function blendCode(name) {
   return BLEND[String(name ?? 'normal').toLowerCase()] ?? 0;
 }
 
-// Returns { layers: [...], skipped: [{ name, reason }] }. Names are made unique, since routing
+// Returns { layers: [...], skipped: [{ name, reason }], project }. Names are made unique, since routing
 // targets are named after them.
 export function parseProject(json) {
   const p = typeof json === 'string' ? JSON.parse(json) : json;
@@ -40,5 +40,5 @@ export function parseProject(json) {
       colors: { ...(l.ColorBases ?? {}) },
     });
   }
-  return { layers, skipped };
+  return { layers, skipped, project: p };
 }

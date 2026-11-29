@@ -16,7 +16,7 @@ const SCENES = [
   { id: 'tunnel', name: 'ring tunnel', mod: tunnel, store: 'revuzzjs.routing.tunnel.v1' },
   { id: 'terrain', name: 'spectrum terrain', mod: terrain, store: 'revuzzjs.routing.terrain.v1' },
   { id: 'particles', name: 'particle field', mod: particles, store: 'revuzzjs.routing.particles.v1' },
-  { id: 'revuzz', name: 'ReVuzz project', mod: revuzz, store: 'revuzzjs.routing.revuzz.v1' },
+  { id: 'revuzz', name: 'ReVuzz project', mod: revuzz, store: 'revuzzjs.routing.revuzz.v2' },
 ];
 const SCENE_STORE = 'revuzzjs.scene';
 
@@ -113,7 +113,9 @@ function buildRoutes() {
   const help = router.spec.help || {};
   router.targets.forEach((t, i) => {
     const tr = document.createElement('tr');
-    const opts = ['<option value="">— none —</option>']
+    // A scene can say what drives an unrouted target (the ReVuzz scene: the project's own mapping).
+    const none = router.spec.note?.[t] || 'none';
+    const opts = [`<option value="">— ${esc(none)} —</option>`]
       .concat(router.sources.map((a) => `<option value="${esc(a)}">${esc(short(a))}</option>`));
     const src = router.route[t].src;
     if (src && !router.sources.includes(src)) opts.push(`<option value="${esc(src)}">${esc(short(src))} (waiting)</option>`);
