@@ -4,6 +4,7 @@ import { Router as BaseRouter } from '../public/routing.js';
 import { routes as shaderRoutes } from '../public/scenes/shader.js';
 import { routes as tunnelRoutes } from '../public/scenes/tunnel.js';
 import { routes as terrainRoutes, BAND_GAIN } from '../public/scenes/terrain.js';
+import { routes as particleRoutes, BAND_GAIN as PARTICLE_BAND_GAIN } from '../public/scenes/particles.js';
 
 // The shader scene, as before scenes existed.
 class Router extends BaseRouter { constructor(saved) { super(shaderRoutes, saved); } }
@@ -140,4 +141,22 @@ test('terrain with Bands = 6 (the 12 sources in the real session) leaves B6 and 
   r.setSource('B7', '/rebuzz/param/pedalfm/lfo_mod');
   r.smooth = false;
   assert.ok(Math.abs(r.step().B7 - 0.5) < 1e-6);
+});
+
+test('particles auto-route the LFO param to SWIRL, onset to BURST, and beat and bar unsmoothed', () => {
+  const r = new BaseRouter(particleRoutes);
+  feed(r, REAL);
+  const src = Object.fromEntries(Object.entries(r.route).map(([k, v]) => [k, v.src]));
+  assert.deepEqual(src, {
+    SWIRL: '/rebuzz/param/pedalfm/lfo_mod', BURST: '/rebuzz/tap/pedalosc/onset', LEVEL: '/rebuzz/tap/pedalosc/rms',
+    BEAT: '/rebuzz/song/beat', BAR: '/rebuzz/song/bar',
+    HUE: null,                                    // the only param went to SWIRL; HUE drifts on its own
+    LOW: '/rebuzz/tap/pedalosc/band1', MID: '/rebuzz/tap/pedalosc/band3', HIGH: '/rebuzz/tap/pedalosc/band6' });
+  assert.equal(r.route.LOW.gain, PARTICLE_BAND_GAIN);
+  assert.ok(PARTICLE_BAND_GAIN > 1.5);
+  assert.equal(r.route.LEVEL.gain, 3.5);
+  assert.ok(particleRoutes.raw.includes('BEAT') && particleRoutes.raw.includes('BAR'));
+  feed(r, [['/rebuzz/param/pedalfm/cutoff', 0.2]]);
+  assert.equal(r.route.HUE.src, '/rebuzz/param/pedalfm/cutoff');   // a second param fills HUE
+  assert.equal(r.route.SWIRL.src, '/rebuzz/param/pedalfm/lfo_mod');
 });

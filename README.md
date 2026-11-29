@@ -4,7 +4,7 @@ three.js visuals in the browser, driven live by ReBuzz over OSC. It receives the
 stream from [Pedal OSC](https://github.com/thepedal/pedal-osc) (audio taps) and
 [Pedal OSC Data](https://github.com/thepedal/pedal-osc-data) (transport and machine parameters).
 
-There are three scenes. Press `N` (or pick from the dropdown in the panel) to switch.
+There are four scenes. Press `N` (or pick from the dropdown in the panel) to switch.
 
 - **shader**: a port of `pedal-osc/receiver/shader.py`, with the same six routable targets, the same
   auto-routing and the same keys, and a routing panel in the page instead of console output.
@@ -13,10 +13,15 @@ There are three scenes. Press `N` (or pick from the dropdown in the panel) to sw
 - **spectrum terrain**: a wireframe landscape built from the eight bands. Each new row is a snapshot of
   the spectrum, mirrored so the lows rise in the middle and the highs along the edges, and the rows
   scroll toward you four per beat. `rms` shakes the camera.
+- **particle field**: 26,000 soft points in a slowly turning spiral. An LFO parameter winds and
+  unwinds the arms, onsets send shockwaves out through the field, the bar phase sweeps a ring of
+  light from the centre to the rim, and the low, mid and high bands lift the inner disc, the middle
+  and the rim.
 
 ![Routing panel over the shader](docs/screenshot.png)
 ![Ring tunnel](docs/tunnel.png)
 ![Spectrum terrain](docs/terrain.png)
+![Particle field](docs/particles.png)
 
 ```
 ReBuzz machines --OSC/UDP :9000--> bridge.js --WebSocket /osc--> browser (three.js)
@@ -97,6 +102,25 @@ they are stretched across the full width, so a tap with **Bands** below 8 (or a 
 leaves no flat strip at the edges. Any source works on a band, so a param can raise a ridge too. The scene has twelve targets: keys `1`–`9` select the first nine, and you click a
 target's name for B5–B7.
 
+### particle field
+
+| Target | Effect | Default source |
+|---|---|---|
+| SWIRL | winds and unwinds the spiral arms and speeds up the spin | first exported param (an LFO such as `pedalfm/lfo_mod` works best) |
+| BURST | a shockwave out through the field each time the value jumps | tap `onset` |
+| LEVEL | overall glow and point size, and pulls the camera in a little | first tap `rms` (gain ×3.5) |
+| BEAT | a pulse of point size at the start of each beat | `song/beat` (not smoothed) |
+| BAR | a ring of light sweeping from the centre to the rim once per bar | `song/bar` (not smoothed) |
+| HUE | shifts the palette | second exported param (drifts slowly when unrouted) |
+| LOW | lifts and lights the inner disc | tap `band1`, else `band0` (gain ×4) |
+| MID | lifts and lights the middle of the disc | tap `band3`, `band4` or `band2` (gain ×4) |
+| HIGH | lifts and lights the rim and the outer halo | tap `band6`, `band7` or `band5` (gain ×4) |
+
+BURST fires when the value rises past 0.45 and re-arms once it falls below 0.25, so any source that
+jumps works, not only an onset. Up to six shockwaves overlap. With a single exported param, SWIRL
+takes it and HUE drifts on its own. The points are large and soft, with no fine sparkle, so the
+picture holds up in a compressed 1080p stream.
+
 Pick any source per target from its dropdown. Scroll on the gain value to adjust it. Routing,
 gains and smoothing are saved in the browser (localStorage). A saved source that isn't on the
 wire yet shows as "(waiting)" and lights up when it arrives. **auto-route** forgets the saved routing.
@@ -123,7 +147,7 @@ Export them and keep the files next to the songs.
 
 | Key | Action |
 |---|---|
-| `N` / `Shift+N` | next / previous scene (also `#shader`, `#tunnel` or `#terrain` in the URL) |
+| `N` / `Shift+N` | next / previous scene (also `#shader`, `#tunnel`, `#terrain` or `#particles` in the URL) |
 | `P` / `Shift+P` | next / previous preset |
 | `1`–`9` | select target (as many as the scene has; click the name for targets past 9) |
 | `[` `]` | cycle that target's source |
