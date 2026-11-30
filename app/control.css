@@ -38,3 +38,4 @@ ul { list-style: none; margin: 0; padding: 0; }
 kbd { border: 1px solid #3a3f4a; border-radius: 2px; padding: 0 3px; font: inherit; color: #aab2c2; }
 #log { flex: 1; min-height: 60px; margin: 4px 0 0; padding: 4px 6px; background: #0b0d12; border: 1px solid #20242e; border-radius: 3px;
   overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 11px; color: #9aa3b5; user-select: text; }
+#projName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #e6ebf5; }

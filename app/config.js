@@ -10,10 +10,14 @@ export const DEFAULT_CONFIG = {
   autostart: true,
   angle: 'default',
   output: { display: 0, size: '1280x720', fullscreen: false, onTop: false, res: '', autoOpen: false },
+  project: '',          // the .revuzz file that is open, if it was opened from disk
+  recent: [],           // project files, newest first
+  libraryDirs: [],      // folders searched for shaders and images a project's own folder doesn't hold
 };
 
 const port = (v, def) => (Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 65535 ? Number(v) : def);
 const pick = (v, list, def) => (list.includes(v) ? v : def);
+const paths = (v, max) => (Array.isArray(v) ? [...new Set(v.filter((x) => typeof x === 'string' && x && x.length < 1000))].slice(0, max) : []);
 
 export function cleanConfig(c) {
   const d = DEFAULT_CONFIG, o = c?.output ?? {};
@@ -30,6 +34,9 @@ export function cleanConfig(c) {
       res: pick(String(o.res ?? ''), RES, ''),
       autoOpen: !!o.autoOpen,
     },
+    project: typeof c?.project === 'string' && c.project.length < 1000 ? c.project : '',
+    recent: paths(c?.recent, 10),
+    libraryDirs: paths(c?.libraryDirs, 20),
   };
   return cfg;
 }
