@@ -36,6 +36,25 @@ function textureSlots(h) {
   return out;
 }
 
+// The typed-string params of a header ("type": "text"): each is baked to a distance-field texture and
+// bound to the sampler of the same name (text.js). { name, default, font, px }.
+export function textParams(header) {
+  return header.params.filter((p) => p.type === 'text' && typeof p.name === 'string').map((p) => ({
+    name: p.name, default: typeof p.default === 'string' ? p.default : '',
+    font: typeof p.font === 'string' ? p.font : '',
+    px: Number.isInteger(p.sdfPx) ? p.sdfPx : Number.isInteger(p.px) ? p.px : 0,
+  }));
+}
+
+// The font a layer's text bakes in (Layer.EffectiveFontName): what its font-select param holds
+// (texts: the project's TextValues for the layer), else the text param's own "font", else '' for
+// the first .ttf found.
+export function fontChoice(header, texts, textParam) {
+  const fp = header.params.find((p) => p.type === 'font');
+  const picked = fp ? (typeof texts?.[fp.name] === 'string' ? texts[fp.name] : (typeof fp.default === 'string' ? fp.default : '')) : '';
+  return picked || textParam.font || '';
+}
+
 // Layer kinds the browser stack draws. Projectors and compute sims (simulate) are skipped: they need
 // depth maps and compute shaders this port doesn't have.
 export const SUPPORTED_KINDS = new Set(['generator', 'effect', 'camera', 'geometry', 'light']);

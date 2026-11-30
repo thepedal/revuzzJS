@@ -9,7 +9,7 @@
 // decode: H.264 .mp4 / .mov, .webm and the like, but not ProRes, DNxHD or most .avi files.
 // The desktop app doesn't copy a video into the page; it serves the file at /app/media/<name>.
 import * as THREE from 'three';
-import { isImage } from './project.js';
+import { isImage, AUTO_FONT } from './project.js';
 
 const DB = 'revuzzjs', STORE = 'media';
 
@@ -79,9 +79,31 @@ export async function loadTexture(name) {
   return { texture: finish(tex), linear: 0 };
 }
 
+// A texture from baked pixels (a text input's distance field): { data, width, height }, rows top-down.
+export function dataTexture({ data, width, height }) {
+  const tex = new THREE.DataTexture(data, width, height, THREE.RGBAFormat, THREE.UnsignedByteType);
+  tex.flipY = false;
+  return finish(tex);
+}
+
+// The bytes of a font a text layer bakes in: the named file, else the first .ttf there is (name '').
+// The page's own store first (fonts added by hand), then the desktop app, which looks on disk.
+// Returns { bytes, name } or null.
+export async function loadFontBytes(name) {
+  for (const key of name ? [name, AUTO_FONT] : [AUTO_FONT]) {
+    const blob = await getMedia(key).catch(() => null);
+    if (blob) return { bytes: await blob.arrayBuffer(), name: key === AUTO_FONT ? (blob.name ?? 'the font added') : key };
+  }
+  try {
+    const r = await fetch(APP_FONT + encodeURIComponent(name));
+    if (r.ok) return { bytes: await r.arrayBuffer(), name: decodeURIComponent(r.headers.get('X-Font-Name') ?? name) };
+  } catch {}
+  return null;
+}
+
 // ---- video --------------------------------------------------------------------------------------
 
-const APP_MEDIA = '/app/media/';
+const APP_MEDIA = '/app/media/', APP_FONT = '/app/font/';
 const FIRST_FRAME_MS = 10000;
 
 // Why a <video> gave up, in words.

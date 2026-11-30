@@ -221,6 +221,15 @@ function serveProject(url, res, req) {
     if (Object.hasOwn(files, name)) proj.sendFile(files[name], req, res); else res.writeHead(404).end('not found');
     return true;
   }
+  // The font a text layer asks for (by name, or '' for the first .ttf there is), found on disk.
+  if (url.startsWith('/app/font/')) {
+    const file = project.path ? proj.findFont(url.slice('/app/font/'.length), path.dirname(project.path), config.libraryDirs) : null;
+    fs.readFile(file ?? '', (err, body) => {
+      if (err) { res.writeHead(404).end('not found'); return; }
+      res.writeHead(200, { 'Content-Type': 'font/ttf', 'Cache-Control': 'no-store', 'X-Font-Name': encodeURIComponent(path.basename(file)) }).end(body);
+    });
+    return true;
+  }
   const prefix = served && `/app/${served.token}/`;
   if (!prefix || !url.startsWith(prefix)) return false;
   const rest = url.slice(prefix.length);
@@ -423,7 +432,7 @@ async function closeProject() {
 
 async function addLibraryDir() {
   if (!control) return;
-  const r = await dialog.showOpenDialog(control, { title: 'A folder of shaders, images or videos that projects use', properties: ['openDirectory'] });
+  const r = await dialog.showOpenDialog(control, { title: 'A folder of shaders, images, videos or fonts that projects use', properties: ['openDirectory'] });
   if (r.canceled || !r.filePaths[0]) return;
   config = cleanConfig({ ...config, libraryDirs: [...config.libraryDirs, r.filePaths[0]] }); saveConfig();
   buildMenu();

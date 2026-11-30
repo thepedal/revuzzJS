@@ -13,7 +13,7 @@
 // (tonemap_agx.frag / tonemap_aces.frag) at the top of the stack does the display encode, as in ReVuzz.
 //
 // Not ported: shadow maps (the light pass is told there are none and falls back to its traced
-// shadows), projectors, compute sims, and text inputs.
+// shadows), projectors and compute sims.
 import * as THREE from 'three';
 import { parseHeader, toWebGL2, VERTEX } from './glsl.js';
 import { cameraBasis, cameraFromRig, fallbackCamera, lightPosition, fallbackLight, skyFromRig, noSky } from './rigs.js';
@@ -155,6 +155,10 @@ export function createStack(renderer, layers, sources) {
     for (const t of header.textures) {
       uniforms[t] = { value: l.images?.[t]?.texture ?? null };
       uniforms[t + 'Linear'] = { value: l.images?.[t]?.linear ?? 0 };
+    }
+    // Text inputs (text.js): the baked words, on the sampler named after the text param.
+    for (const p of header.params) {
+      if (p.type === 'text') uniforms[p.name] = { value: l.images?.[p.name]?.texture ?? null };
     }
     const feedback = l.feedback || header.feedback;
     // An aux producer draws into its own buffer and is never composited; a tiling one repeats and is mipmapped.

@@ -8,10 +8,11 @@
 // Every float param is also a target in the routing panel, named "<layer>.<Param>". Routing one there
 // overrides the project for that param: it sweeps the param's declared [min, max] as the routed value
 // goes 0..1, like the other scenes. Clear it to hand the param back to the project.
-import { parseHeader, routableParams, missingUniforms } from '../revuzz/glsl.js';
+import { parseHeader, routableParams, missingUniforms, textParams, fontChoice } from '../revuzz/glsl.js';
 import { parseProject, readImport, isImage } from '../revuzz/project.js';
 import { createStack, fetchShader } from '../revuzz/stack.js';
-import { loadTexture } from '../revuzz/media.js';
+import { loadTexture, loadFontBytes, dataTexture } from '../revuzz/media.js';
+import { loadFont, bakeText, SYSTEM_FONT } from '../revuzz/text.js';
 import { SongClock } from '../revuzz/rigs.js';
 import { AutomationEngine } from '../revuzz/automation.js';
 import { MappingEngine, Waveforms, sources, ENABLE_PARAM, colorComponent, withComponent } from '../revuzz/mapping.js';
@@ -20,6 +21,18 @@ import { MappingEngine, Waveforms, sources, ENABLE_PARAM, colorComponent, withCo
 // import… button (kept in localStorage, with any .frag files picked alongside it), else the demo.
 const asked = new URLSearchParams(location.search).get('revuzz');
 const imported = asked ? null : readImport(localStorage);
+
+// Fonts for text inputs, loaded once per file name ('' is the first .ttf found).
+const fonts = new Map();
+function fontFor(name) {
+  if (!fonts.has(name)) fonts.set(name, (async () => {
+    const f = imported ? await loadFontBytes(name) : null;
+    if (!f) return { font: SYSTEM_FONT, found: null };
+    try { return { font: await loadFont(f.bytes), found: f.name }; }
+    catch { return { font: SYSTEM_FONT, found: null, broken: f.name }; }
+  })());
+  return fonts.get(name);
+}
 
 async function load() {
   let text, name;
@@ -60,6 +73,22 @@ async function load() {
         if (t) l.images[slot] = t;
         else { missingFiles.add(file); notes.push(`${l.name}: ${what} ${file} hasn't been added, so ${slot} reads as black`); }
       } catch (e) { notes.push(`${l.name}: ${what} ${file} couldn't be ${what === 'video' ? 'played' : 'read'} (${e.message}), so ${slot} reads as black`); }
+    }
+    // Text inputs: the words (the project's, else the header's) baked in the layer's font.
+    for (const p of textParams(header)) {
+      const words = l.texts[p.name] ?? p.default;
+      if (!words) continue;                      // no words: nothing to draw, as in ReVuzz
+      const want = fontChoice(header, l.texts, p);
+      const { font, found, broken } = await fontFor(want);
+      if (!found) {
+        if (want) missingFiles.add(want);
+        notes.push(`${l.name}: ${broken ? `the font ${broken} couldn't be read` : want ? `the font ${want} hasn't been found` : 'no .ttf font has been found'}, so "${words}" is drawn in the system's sans-serif`);
+      }
+      try {
+        const baked = bakeText(words, font, p.px || 256);
+        if (baked) l.images[p.name] = { texture: dataTexture(baked), linear: 0, dispose() { this.texture.dispose(); } };
+        else notes.push(`${l.name}: "${words.slice(0, 24)}" is too long to bake, so ${p.name} reads as black`);
+      } catch (e) { notes.push(`${l.name}: the text couldn't be baked (${e.message})`); }
     }
     if (missing.length) notes.push(`${l.name}: ${missing.slice(0, 4).join(', ')}${missing.length > 4 ? ', …' : ''} not supplied yet`);
     layers.push(l);
@@ -161,7 +190,7 @@ export function create(renderer) {
   // What a param goes back to every frame before mappings drive it (Layer.ResetToBase).
   const bases = stack.layers.map((l) => ({
     l, enabled: l.enabled,
-    floats: l.header.params.filter((p) => p.type !== 'color' && l.uniforms[p.name])
+    floats: l.header.params.filter((p) => p.type !== 'color' && p.type !== 'text' && p.type !== 'font' && l.uniforms[p.name])
       .map((p) => ({ u: l.uniforms[p.name], base: Number(l.bases[p.name] ?? p.default ?? 0) })),
     colors: l.header.params.filter((p) => p.type === 'color' && l.uniforms[p.name])
       .map((p) => ({ u: l.uniforms[p.name], base: (l.colors[p.name] ?? p.default ?? [1, 1, 1]).slice(0, 3) })),
@@ -182,7 +211,7 @@ export function create(renderer) {
       return;
     }
     const p = decl(l, param), u = l.uniforms[param];
-    if (!p || p.type === 'color' || !u) return;
+    if (!p || p.type === 'color' || p.type === 'text' || p.type === 'font' || !u) return;
     const lo = Math.min(p.min ?? -Infinity, p.max ?? Infinity), hi = Math.max(p.min ?? -Infinity, p.max ?? Infinity);
     u.value = Number.isFinite(value) ? Math.min(hi, Math.max(lo, value)) : Number(l.bases[param] ?? p.default ?? 0);
   }
