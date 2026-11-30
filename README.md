@@ -331,9 +331,10 @@ find their neighbours in a grid of bins; ReVuzz fills it on the GPU, and here th
 read back and binned in JavaScript each frame, which costs a GPU round trip. A rule sees the other agents as they were before the step, and agents are seeded
 at random as in ReVuzz, so a run never matches ReVuzz agent for agent, only in behaviour.
 
-Not yet supported: a simulate layer whose header names an `"sdf"` volume (`scenecollide_sdf.frag`,
-`flock_sdf.frag`). Such a layer is left out and the panel
-says why.
+A simulate layer whose header names an `"sdf"` file (`scenecollide_sdf.frag`, `flock_sdf.frag` with
+`scene_map.comp`) also gets ReVuzz's 3D distance volume: the file's `map(p)` is drawn into a 128 cubed
+texture that the rule samples as `uSceneSDF`. It is redrawn only when a param it reads changes, or every
+frame if it reads `uTime`.
 
 Starting a project:
 

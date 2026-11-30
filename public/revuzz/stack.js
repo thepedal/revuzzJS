@@ -210,7 +210,7 @@ export function createStack(renderer, layers, sources) {
   // Simulate layers: build each one's agents and field. One that can't be built is left out.
   for (const l of live) {
     if (l.kind !== 'simulate') continue;
-    try { l.sim = createSim({ THREE, renderer, vertex: VERTEX }, l.header, l.compute, l.name); }
+    try { l.sim = createSim({ THREE, renderer, vertex: VERTEX }, l.header, l.compute, l.name, Math.random, l.sdfMap ?? null); }
     catch (e) { problems.push(`${l.name}: the simulation couldn't be set up (${e.message})`); failed.add(l.name); }
   }
   const targets = () => [...acc, scratch, ...(gbuffer ? [gbuffer] : []), ...(snapshot ? [snapshot] : []), ...(prevFrame ? [prevFrame] : []),

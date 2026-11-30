@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { translateCompute, simSupport, uniformsOf, SUBSTRATES, binGrid, binAgents, MAX_GRID_DIM, BUCKET_K } from '../public/revuzz/sim.js';
+import { translateCompute, simSupport, uniformsOf, SUBSTRATES, binGrid, binAgents, MAX_GRID_DIM, BUCKET_K, sdfBakeSource } from '../public/revuzz/sim.js';
 import { parseHeader, headerFiles } from '../public/revuzz/glsl.js';
 import { addShaders, classifyImport } from '../public/revuzz/project.js';
 import { readProject } from '../app/project.js';
@@ -53,7 +53,7 @@ test('a rule this port can\'t run says why', () => {
   assert.match(binned, /_out0\.w = \(float\(n\)\);/);            // a write to one component keeps the rest
   assert.throws(() => translateCompute(bins.replace('uint i = gl_GlobalInvocationID.x;', 'uint i = gl_GlobalInvocationID.x; cellCount[0] = 1u;'), { stride: 1, width: 2, bins: true }), /writes cellCount/);
   assert.throws(() => translateCompute('void main(){}', { stride: 1, width: 2 }), /agent buffer/);
-  assert.throws(() => translateCompute(RULE.replace('uniform float uTime;', 'uniform sampler3D uSceneSDF;'), { stride: 1, width: 2 }), /3D texture/);
+  assert.throws(() => translateCompute(RULE.replace('uniform float uTime;', 'uniform sampler3D uSceneSDF;'), { stride: 1, width: 2 }), /names no "sdf" file/);
   assert.equal(simSupport(parseHeader(FRAG()), RULE), null);
   assert.equal(simSupport(parseHeader(FRAG('"sim": "particles",')), RULE), null);
   assert.equal(simSupport(parseHeader(FRAG('"sim": "flock",')), RULE), null);
@@ -62,7 +62,14 @@ test('a rule this port can\'t run says why', () => {
   assert.match(simSupport(parseHeader('/*@revuzz\n{ "kind": "simulate" }\n*/'), null), /no "compute"/);
   assert.equal(simSupport(parseHeader(FRAG('"sim": "pointcloud",')), RULE.replace('uniform float uTime;', 'uniform float uTime; uniform vec3 uCamPos; uniform sampler2D uSceneNormal; uniform int uHasScene;')), null);
   assert.equal(simSupport(parseHeader(FRAG('"sim": "scenecollide",')), RULE), null);
-  assert.match(simSupport(parseHeader(FRAG('"sim": "scenecollide", "sdf": "scene_map.comp",')), RULE), /3D distance volume \(scene_map\.comp\)/);
+  // A layer with an "sdf" file needs it, and it has to hold a map(); its rule may then sample a 3D texture.
+  const sdfHeader = parseHeader(FRAG('"sim": "scenecollide", "sdf": "scene_map.comp",')), sdfRule = RULE.replace('uniform float uTime;', 'uniform float uTime; uniform sampler3D uSceneSDF;');
+  assert.match(simSupport(sdfHeader, sdfRule), /scene_map\.comp hasn't been added/);
+  assert.match(simSupport(sdfHeader, sdfRule, 'float sd(vec3 p){ return 1.0; }'), /no float map\(vec3 p\)/);
+  assert.equal(simSupport(sdfHeader, sdfRule, 'uniform float uBoxHalf;\nfloat map(vec3 p){ return length(p) - uBoxHalf; }'), null);
+  const bake = sdfBakeSource('#version 460 core\n/*@revuzz { } */\nfloat map(vec3 p){ return p.y; }');
+  assert.ok(!/#version|@revuzz/.test(bake));
+  assert.match(bake, /_frag = vec4\(map\(p\), 0\.0, 0\.0, 0\.0\);/);
   assert.deepEqual(Object.keys(SUBSTRATES), ['field', 'particles', 'pointcloud', 'scenecollide', 'flock', 'fluid']);
   assert.equal(SUBSTRATES.scenecollide.stride, 3);
   assert.equal(SUBSTRATES.pointcloud.stride, 1);

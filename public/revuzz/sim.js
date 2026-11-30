@@ -19,6 +19,10 @@
 // compute pass and atomic counters. Here the agents' positions are read back and binned in
 // JavaScript (binAgents), and the rule reads the counts and buckets from two textures.
 //
+// A layer whose header names an "sdf" file senses a 3D distance volume (SdfVolume.cs): the file's
+// map(p) is evaluated at every voxel of a 128 cubed texture, one slice a draw, and the rule samples
+// it as uSceneSDF.
+//
 // translateCompute and simSupport touch no DOM or three.js, so they can be unit tested in Node.
 
 // The substrates ported so far, by the header's "sim" key ('' is the default, physarum's field), with
@@ -69,13 +73,31 @@ export const DEFAULT_AGENTS = 262144, DEFAULT_GRID = 512;      // Layer.DefaultA
 
 const substrateOf = (header) => SUBSTRATES[String(header.sim || 'field').toLowerCase()] ?? null;
 
-// Can this simulate layer be played? Returns null if so, else why not.
-export function simSupport(header, computeSrc) {
+export const SDF_RES = 128;                                    // SdfVolume.Res
+
+// The fragment shader that draws one slice of the distance volume from an authored map(p).
+export function sdfBakeSource(mapSrc) {
+  const body = mapSrc.replace(/^\s*#version[^\n]*\n/m, '').replace(/\/\*@revuzz[\s\S]*?\*\//, '');
+  return `precision highp float;\nprecision highp int;
+uniform vec3 uFieldMin; uniform vec3 uFieldSize; uniform int uRes; uniform float uTime; uniform float _uSlice;
+out vec4 _frag;
+${body}
+void main(){
+  vec3 p = uFieldMin + vec3(gl_FragCoord.xy, _uSlice + 0.5) / float(uRes) * uFieldSize;
+  _frag = vec4(map(p), 0.0, 0.0, 0.0);
+}
+`;
+}
+
+// Can this simulate layer be played? Returns null if so, else why not. sdfSrc: the header's "sdf"
+// file, if it names one.
+export function simSupport(header, computeSrc, sdfSrc = null) {
   if (!header.compute) return 'its header names no "compute" shader';
   if (!substrateOf(header)) return `"${header.sim}" simulations aren't in the browser port yet`;
-  if (header.sdf) return `it senses a 3D distance volume (${header.sdf}), which isn't in the browser port yet`;
+  if (header.sdf && sdfSrc == null) return `${header.sdf} hasn't been added`;
+  if (header.sdf && !/\bfloat\s+map\s*\(\s*vec3\b/.test(sdfSrc)) return `${header.sdf} has no float map(vec3 p)`;
   if (computeSrc == null) return `${header.compute} hasn't been added`;
-  try { translateCompute(computeSrc, { stride: substrateOf(header).stride, width: 2, bins: !!substrateOf(header).bins }); } catch (e) { return `${header.compute}: ${e.message}`; }
+  try { translateCompute(computeSrc, { stride: substrateOf(header).stride, width: 2, bins: !!substrateOf(header).bins, sdf: !!header.sdf }); } catch (e) { return `${header.compute}: ${e.message}`; }
   return null;
 }
 
@@ -95,8 +117,9 @@ export function uniformsOf(src) {
 // A compute update rule -> the body of a GLSL ES 3.00 fragment shader that draws every agent's next
 // state. stride: vec4s per agent. width: the agent textures' width in texels. bins: the substrate has
 // neighbour bins (uint buffers at bindings 1 and 2: counts and buckets), which the rule may read.
+// sdf: the layer has a distance volume, which the rule may sample as a sampler3D.
 // Throws if the rule uses something this translation doesn't cover.
-export function translateCompute(src, { stride, width, bins = false }) {
+export function translateCompute(src, { stride, width, bins = false, sdf = false }) {
   let code = src.replace(/^\s*#version[^\n]*\n/, '');
   const buffers = [...code.matchAll(BUFFER)];
   const agents = buffers.find((b) => b[1] === '0');
@@ -104,7 +127,9 @@ export function translateCompute(src, { stride, width, bins = false }) {
   const others = buffers.filter((b) => b !== agents);
   if (others.length && !bins) throw new Error('it uses more than the agent buffer (neighbour bins), which this kind of simulation does not have');
   for (const b of others) if (!BIN_FETCH[b[1]] || b[2] !== 'uint') throw new Error(`it uses a buffer at binding ${b[1]} that the browser port does not have`);
-  if (/\b(imageStore|imageLoad|atomic\w+|sampler3D)\b/.test(code.replace(/\/\/.*$/gm, ''))) throw new Error('it uses images, atomics or a 3D texture, which are not ported yet');
+  const bare = code.replace(/\/\/.*$/gm, '');
+  if (/\b(imageStore|imageLoad|atomic\w+)\b/.test(bare)) throw new Error('it uses images or atomics, which the browser port does not have');
+  if (!sdf && /\bsampler3D\b/.test(bare)) throw new Error('it samples a 3D texture, but its header names no "sdf" file to fill one');
   const name = agents[3];
   code = code.replace(BUFFER, '')
     .replace(/layout\s*\(\s*local_size_x[^)]*\)\s*in\s*;/, '')
@@ -124,7 +149,7 @@ export function translateCompute(src, { stride, width, bins = false }) {
   if (/\bgl_(GlobalInvocationID|LocalInvocationID|WorkGroupID|NumWorkGroups)\b/.test(code)) throw new Error('it uses a compute built-in other than gl_GlobalInvocationID.x');
   const ks = [...Array(stride).keys()];
   const head = [
-    'precision highp float;', 'precision highp int;', 'precision highp sampler2D;',
+    'precision highp float;', 'precision highp int;', 'precision highp sampler2D;', 'precision highp sampler3D;',
     '#define REVUZZ_WEBGL2 1',
     ...ks.map((k) => `uniform sampler2D _uAgent${k};`),
     ...ks.map((k) => `layout(location = ${k}) out vec4 _out${k};`),
@@ -352,7 +377,7 @@ function seed(kind, count, width, height, grid, random) {
 
 // env: { THREE, renderer, vertex } from the stack. header: the display shader's. computeSrc: the rule.
 // Returns { field (the texture the display shader reads as uField), step({ time, v }), dispose(), info }.
-export function createSim(env, header, computeSrc, tag = 'sim', random = Math.random) {
+export function createSim(env, header, computeSrc, tag = 'sim', random = Math.random, sdfSrc = null) {
   const { THREE, renderer } = env;
   const kind = String(header.sim || 'field').toLowerCase(), sub = SUBSTRATES[kind];
   const count = Math.max(1, header.agents > 0 ? header.agents : DEFAULT_AGENTS);
@@ -373,10 +398,10 @@ export function createSim(env, header, computeSrc, tag = 'sim', random = Math.ra
   const mat = (vertexShader, fragmentShader, uniforms, opts = {}) => new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3, vertexShader, fragmentShader: `${fragmentShader}\n// revuzz-layer: ${tag}\n`, uniforms,
     depthTest: false, depthWrite: false, blending: THREE.NoBlending, ...opts });
-  const run = (object, material, rt) => {
+  const run = (object, material, rt, slice = 0) => {
     quad.visible = object === quad; points.visible = object === points;
     object.material = material;
-    renderer.setRenderTarget(rt);
+    renderer.setRenderTarget(rt, slice);
     renderer.render(scene, camera);
   };
 
@@ -429,12 +454,27 @@ void main(){ ivec2 tc = ivec2(gl_FragCoord.xy); ${ks.map((k) => `o${k} = texelFe
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, rows, gl.RED, gl.FLOAT, data.subarray(0, w * rows));
       } };
     Object.assign(uRule, { _uCellCount: { value: bins.countTex }, _uCellBucket: { value: bins.bucketTex }, uGridDim: { value: 1 }, uCellSize: { value: 1 },
-      uGridMin: { value: new THREE.Vector3() }, uBucketK: { value: BUCKET_K }, uCenter: { value: new THREE.Vector3() }, uBoxHalf: { value: 1 }, uPass: { value: 0 } });
+      uGridMin: { value: new THREE.Vector3() }, uBucketK: { value: BUCKET_K }, uCenter: { value: new THREE.Vector3() } });
+    if (sub.passes) Object.assign(uRule, { uBoxHalf: { value: 1 }, uPass: { value: 0 } });      // the fluid's
+  }
+  // The distance volume: map(p) drawn into a 3D texture a slice at a time, when its inputs change.
+  let sdf = null;
+  if (header.sdf && sdfSrc != null) {
+    const volume = new THREE.WebGL3DRenderTarget(SDF_RES, SDF_RES, SDF_RES, { format: THREE.RedFormat, type: THREE.HalfFloatType, depthBuffer: false });
+    volume.texture.minFilter = volume.texture.magFilter = THREE.LinearFilter;
+    volume.texture.wrapS = volume.texture.wrapT = volume.texture.wrapR = THREE.ClampToEdgeWrapping;
+    volume.texture.generateMipmaps = false;
+    const uBake = { uFieldMin: { value: new THREE.Vector3() }, uFieldSize: { value: new THREE.Vector3() }, uRes: { value: SDF_RES }, uTime: { value: 0 }, _uSlice: { value: 0 } };
+    const bakeKnobs = uniformsOf(sdfSrc).filter((u) => u.type === 'float' && !(u.name in uBake));
+    for (const u of bakeKnobs) uBake[u.name] = { value: 0 };
+    sdf = { volume, uBake, bakeKnobs, bake: mat(QUAD_VERT, sdfBakeSource(sdfSrc), uBake), animated: /\buTime\b/.test(sdfSrc.replace(/\/\/.*$/gm, '')), key: null };
+    Object.assign(uRule, { uSceneSDF: { value: volume.texture }, uFieldMin: uBake.uFieldMin, uFieldSize: uBake.uFieldSize, uSdfRes: { value: SDF_RES } });
+    if (uRule.uHasField) uRule.uHasField.value = 1; else uRule.uHasField = { value: 1 };
   }
   for (const k of ks) uRule[`_uAgent${k}`] = { value: null };
   const knobs = declared.filter((u) => u.type === 'float' && !(u.name in uRule));
   for (const u of knobs) uRule[u.name] = { value: sub.defaults[u.name] ?? 0 };
-  const update = mat(QUAD_VERT, translateCompute(computeSrc, { stride: sub.stride, width, bins: !!sub.bins }), uRule);
+  const update = mat(QUAD_VERT, translateCompute(computeSrc, { stride: sub.stride, width, bins: !!sub.bins, sdf: !!header.sdf }), uRule);
 
   const passes = PASSES[kind](width);
   const uFade = { uTrail: { value: null }, uGrid: uRule.uGrid, uDecay: { value: 0.9 } };
@@ -445,7 +485,7 @@ void main(){ ivec2 tc = ivec2(gl_FragCoord.xy); ${ks.map((k) => `o${k} = texelFe
     blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor });
 
   return {
-    info: `${kind} simulation, ${count} agents on a ${grid}×${grid} field`,
+    info: `${kind} simulation${header.sdf ? ' with a distance volume' : ''}, ${count} agents on a ${grid}×${grid} field`,
     get field() { return trail[0].texture; },
     // v(name, fallback): the layer's live param. time: wall-clock seconds. For a camera substrate,
     // cam: the scene camera's basis ({ position, right, up, forward, fov }), aspect: the frame's, and
@@ -470,10 +510,23 @@ void main(){ ivec2 tc = ivec2(gl_FragCoord.xy); ${ks.map((k) => `o${k} = texelFe
         bins.upload(bins.countTex, bins.counts, COUNT_W, cells);
         bins.upload(bins.bucketTex, bins.bucket, BUCKET_W, cells * BUCKET_K);
         uRule.uGridDim.value = g.dim; uRule.uCellSize.value = g.cell; uRule.uGridMin.value.fromArray(g.min);
-        uRule.uCenter.value.fromArray(center); uRule.uBoxHalf.value = g.half;
+        uRule.uCenter.value.fromArray(center);
+        if (sub.passes) uRule.uBoxHalf.value = g.half;
+      }
+      if (sdf) {
+        // The box is centred on the origin with half-extent uFieldHalf. Redraw the volume only when
+        // something it depends on has changed.
+        const fh = Math.max(0.1, v('uFieldHalf', 3));
+        for (const u of sdf.bakeKnobs) sdf.uBake[u.name].value = v(u.name, 0);
+        const key = [fh, sdf.animated ? time : 0, ...sdf.bakeKnobs.map((u) => sdf.uBake[u.name].value)].join(',');
+        if (key !== sdf.key) {
+          sdf.key = key;
+          sdf.uBake.uFieldMin.value.setScalar(-fh); sdf.uBake.uFieldSize.value.setScalar(2 * fh); sdf.uBake.uTime.value = time;
+          for (let z = 0; z < SDF_RES; z++) { sdf.uBake._uSlice.value = z; sdf.bake.uniformsNeedUpdate = true; run(quad, sdf.bake, sdf.volume, z); }
+        }
       }
       for (let pass = 0; pass < (sub.passes ?? 1); pass++) {
-        if (bins) uRule.uPass.value = pass;
+        if (sub.passes) uRule.uPass.value = pass;
         for (const k of ks) uRule[`_uAgent${k}`].value = agents[0].textures[k];
         run(quad, update, agents[1]);
         agents = [agents[1], agents[0]];
@@ -493,7 +546,7 @@ void main(){ ivec2 tc = ivec2(gl_FragCoord.xy); ${ks.map((k) => `o${k} = texelFe
     dispose() {
       for (const t of [...agents, ...trail]) t.dispose();
       update.dispose(); fade.dispose(); deposit.dispose(); cloud.dispose(); quad.geometry.dispose();
-      bins?.countTex.dispose(); bins?.bucketTex.dispose();
+      bins?.countTex.dispose(); bins?.bucketTex.dispose(); sdf?.volume.dispose(); sdf?.bake.dispose();
     },
   };
 }

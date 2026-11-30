@@ -66,9 +66,15 @@ async function load() {
     if (l.kind === 'simulate') {
       const file = header.compute.split(/[\\/]/).pop();
       const rule = file ? (imported?.shaders[file] ?? null) : null;
-      const why = simSupport(header, rule);
-      if (why) { if (file && rule === null) missingFiles.add(file); skipped.push({ name: l.name, reason: why }); continue; }
-      l.compute = rule;
+      const mapFile = header.sdf.split(/[\\/]/).pop();
+      const map = mapFile ? (imported?.shaders[mapFile] ?? null) : null;
+      const why = simSupport(header, rule, map);
+      if (why) {
+        if (file && rule === null) missingFiles.add(file);
+        else if (mapFile && map === null) missingFiles.add(mapFile);
+        skipped.push({ name: l.name, reason: why }); continue;
+      }
+      l.compute = rule; l.sdfMap = map;
     }
     // Image and video inputs: the project names a file per slot; it has to be added like a shader
     // (the desktop app finds it on disk itself).
