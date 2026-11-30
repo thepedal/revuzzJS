@@ -10,6 +10,7 @@
 // goes 0..1, like the other scenes. Clear it to hand the param back to the project.
 import { parseHeader, routableParams, missingUniforms, textParams, fontChoice } from '../revuzz/glsl.js';
 import { parseProject, readImport, isImage } from '../revuzz/project.js';
+import '../live.js';                 // a browser following the desktop app stores the app's project first
 import { createStack, fetchShader } from '../revuzz/stack.js';
 import { simSupport } from '../revuzz/sim.js';
 import { loadTexture, loadFontBytes, dataTexture } from '../revuzz/media.js';

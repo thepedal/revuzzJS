@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { createBridge } from '../lib/bridge.js';
 import { cleanConfig, outputUrl, controlUrl } from './config.js';
 import * as proj from './project.js';
+import { createLive } from './live.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const configFile = path.join(app.getPath('userData'), 'config.json');
@@ -85,6 +86,7 @@ async function startBridge() {
   bridge = createBridge({
     oscHost: config.oscHost, oscPort: config.oscPort, httpPort: config.httpPort, statsEvery: 1000,
     extra: serveProject,
+    hello: () => live.message(),                         // a browser that connects is told what is on screen
     // The installed app carries three.js beside app.asar (see "extraResources" in package.json):
     // electron-builder leaves any node_modules folder called "examples" out, addons included.
     threeDir: app.isPackaged ? path.join(process.resourcesPath, 'three') : undefined,
@@ -216,6 +218,7 @@ function videoFiles() {
 }
 
 function serveProject(url, res, req) {
+  if (live.serve(url, res)) return true;                     // what browsers that follow the app fetch
   if (url.startsWith('/app/media/')) {
     const name = url.slice('/app/media/'.length), files = videoFiles();
     if (Object.hasOwn(files, name)) proj.sendFile(files[name], req, res); else res.writeHead(404).end('not found');
@@ -244,6 +247,41 @@ function serveProject(url, res, req) {
     res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' }).end(body);
   });
   return true;
+}
+
+// ---- browsers that follow the app -------------------------------------------------------------
+// A browser on the served page (this computer's or another's) has storage of its own, so it cannot
+// see the project the control window holds. `live` keeps a copy for it: the project read from disk
+// (or the panel's own import), and the control window's scene and routing, asked for a few times a
+// second and sent on when they change. app/live.js serves it; public/live.js is the page's side.
+const live = createLive();
+let liveFor = null;                                          // what live's project was made from
+function shareProject(p, key) {
+  liveFor = key;
+  if (live.setProject(p)) bridge?.broadcast(live.message());
+}
+async function syncLive() {
+  if (projectBusy || !bridge?.running) return;
+  const text = await callPage('window.revuzzjsApp.live()');
+  if (typeof text !== 'string' || projectBusy) return;
+  let page;
+  try { page = JSON.parse(text); } catch { return; }
+  if (!page.project) { if (liveFor !== null) shareProject(null, null); }
+  else if (project.path && page.project === path.basename(project.path)) {
+    // Open since the last run (File > Open shares it itself): read it from disk again.
+    if (liveFor !== `file:${project.path}`) {
+      try {
+        const p = proj.readProject(project.path, { libraryDirs: config.libraryDirs, builtin });
+        shareProject({ name: p.name, text: p.text, shaders: p.shaders, images: p.images }, `file:${project.path}`);
+      } catch (e) { liveFor = `file:${project.path}`; log(`browsers cannot be sent ${page.project}: ${e.message}`); }
+    }
+  } else if (liveFor !== `page:${page.boot}`) {
+    // Imported in the panel: there is no file, so take the page's copy. Its images stay in the
+    // page's storage and are not sent.
+    const copy = await callPage('window.revuzzjsApp.projectCopy()');
+    if (copy?.text) shareProject({ name: copy.name, text: copy.text, shaders: copy.shaders, images: {} }, `page:${page.boot}`);
+  }
+  if (live.setPage(page)) bridge?.broadcast(live.message());
 }
 
 // Run one of the page's window.revuzzjsApp functions (public/main.js). `wait`: how long to keep
@@ -329,6 +367,7 @@ async function openProject(file, { ask = true, keep = false, routing } = {}) {
     if (!r?.ok) throw new Error(r?.error ?? 'The panels did not answer.');
     project = { path: file, name: p.name, dirty: false, saved: p.routing };
     videos = { of: file, files: p.videos };
+    shareProject({ name: p.name, text: p.text, shaders: p.shaders, images: p.images }, `file:${file}`);
     config = cleanConfig({ ...config, project: file, recent: proj.addRecent(config.recent, file) });
     saveConfig();
     const nVideos = Object.keys(p.videos).length;
@@ -556,6 +595,7 @@ else {
     if (config.output.autoOpen && bridge?.running) openOutput();
     openFromArgs(process.argv);
     setInterval(syncProject, 1500);
+    setInterval(syncLive, 300);
   });
   app.on('before-quit', () => { quitting = true; });
   app.on('window-all-closed', () => app.quit());
