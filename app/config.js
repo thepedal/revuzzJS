@@ -1,0 +1,38 @@
+// The desktop app's settings: defaults, clean-up of whatever is in config.json, and the page URLs
+// its two windows open. No Electron in here, so `npm test` can cover it.
+
+export const SIZES = ['1280x720', '1920x1080', '2560x1440', '3840x2160', '960x540', '1080x1080', '1080x1920'];
+export const RES = ['', '360', '540', '720', '1080', 'full'];       // '' = the page's default (720p's worth of pixels)
+export const ANGLES = ['default', 'd3d11', 'gl', 'vulkan'];
+
+export const DEFAULT_CONFIG = {
+  oscHost: '0.0.0.0', oscPort: 9000, httpPort: 8080,
+  autostart: true,
+  angle: 'default',
+  output: { display: 0, size: '1280x720', fullscreen: false, onTop: false, res: '', autoOpen: false },
+};
+
+const port = (v, def) => (Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 65535 ? Number(v) : def);
+const pick = (v, list, def) => (list.includes(v) ? v : def);
+
+export function cleanConfig(c) {
+  const d = DEFAULT_CONFIG, o = c?.output ?? {};
+  const cfg = {
+    oscHost: typeof c?.oscHost === 'string' && /^[0-9.]{7,15}$/.test(c.oscHost) ? c.oscHost : d.oscHost,
+    oscPort: port(c?.oscPort, d.oscPort),
+    httpPort: port(c?.httpPort, d.httpPort),
+    autostart: typeof c?.autostart === 'boolean' ? c.autostart : d.autostart,
+    angle: pick(c?.angle, ANGLES, d.angle),
+    output: {
+      display: Number.isFinite(Number(o.display)) ? Number(o.display) : d.output.display,
+      size: pick(o.size, SIZES, d.output.size),
+      fullscreen: !!o.fullscreen, onTop: !!o.onTop,
+      res: pick(String(o.res ?? ''), RES, ''),
+      autoOpen: !!o.autoOpen,
+    },
+  };
+  return cfg;
+}
+
+export const controlUrl = (c) => `http://localhost:${c.httpPort}/?ui=dock`;
+export const outputUrl = (c) => `http://localhost:${c.httpPort}/?follow=1&panel=0${c.output.res ? `&res=${c.output.res}` : ''}`;

@@ -68,7 +68,8 @@ async function load() {
 // on some machines. The flag below is set while a project starts and cleared once frames are
 // flowing (or the page is left normally), so if it's still there on the next visit the last start
 // never finished, and the project waits for "try again" instead of taking the page down again.
-const GUARD = 'revuzzjs.revuzz.loading';
+// The desktop app's output window keeps its own flag, so the control window's start isn't taken for a stall.
+const GUARD = 'revuzzjs.revuzz.loading' + (new URLSearchParams(location.search).get('follow') === '1' ? '.output' : '');
 const stuck = localStorage.getItem(GUARD);
 addEventListener('pagehide', () => localStorage.removeItem(GUARD));
 

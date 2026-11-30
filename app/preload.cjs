@@ -1,0 +1,11 @@
+// The control window's only door to the main process: named requests, and three kinds of news.
+const { contextBridge, ipcRenderer } = require('electron');
+
+const REQUESTS = ['get-state', 'bridge-start', 'bridge-stop', 'set-config', 'output-open', 'output-close',
+  'output-fullscreen', 'open-browser', 'copy', 'devtools', 'relaunch', 'layout', 'reload-panels'];
+const NEWS = ['state', 'stats', 'log'];
+
+contextBridge.exposeInMainWorld('revuzzApp', {
+  request: (name, arg) => (REQUESTS.includes(name) ? ipcRenderer.invoke(name, arg) : Promise.reject(new Error('unknown request'))),
+  on: (name, fn) => { if (NEWS.includes(name)) ipcRenderer.on(name, (e, data) => fn(data)); },
+});

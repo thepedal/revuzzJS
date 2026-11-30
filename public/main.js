@@ -10,6 +10,15 @@ import * as revuzz from './scenes/revuzz.js';
 import { classifyImport, readImport, writeImport, addShaders, imageNames, IMAGE_EXT } from './revuzz/project.js';
 import { putMedia, clearMedia } from './revuzz/media.js';
 
+// ---- modes --------------------------------------------------------------------------------
+// ?ui=dock    the desktop app's control window: the panel becomes docked panes around a preview.
+// ?follow=1   the desktop app's output window: it saves nothing, and takes the scene, the routing
+//             and project imports from the control window as that one saves them (storage events).
+const QUERY = new URLSearchParams(location.search);
+const DOCK = QUERY.get('ui') === 'dock', FOLLOW = QUERY.get('follow') === '1';
+document.body.classList.toggle('dock', DOCK);
+const RELOAD_STORE = 'revuzzjs.sync.reload';
+
 // ---- scenes -------------------------------------------------------------------------------
 // To add a scene: write public/scenes/<id>.js exporting `routes` and `create(renderer)`
 // (see shader.js), then list it here. Each scene has its own routing, saved separately.
@@ -27,8 +36,8 @@ for (const s of SCENES) {
   try { saved = JSON.parse(localStorage.getItem(s.store)); } catch {}
   s.router = new Router(s.mod.routes, saved);
 }
-const persist = () => localStorage.setItem(cur.store, JSON.stringify(router.save()));
-const persistAll = () => { for (const s of SCENES) localStorage.setItem(s.store, JSON.stringify(s.router.save())); };
+const persist = () => { if (!FOLLOW) localStorage.setItem(cur.store, JSON.stringify(router.save())); };
+const persistAll = () => { if (!FOLLOW) for (const s of SCENES) localStorage.setItem(s.store, JSON.stringify(s.router.save())); };
 
 const fromHash = SCENES.findIndex((s) => s.id === location.hash.slice(1));
 let cur = SCENES[fromHash >= 0 ? fromHash : Math.max(0, SCENES.findIndex((s) => s.id === localStorage.getItem(SCENE_STORE)))];
@@ -61,20 +70,24 @@ const canvas = document.getElementById('gl');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 
+// The picture fills the window, or the preview pane in the control window.
+const viewW = () => (DOCK ? Math.max(1, canvas.clientWidth) : innerWidth);
+const viewH = () => (DOCK ? Math.max(1, canvas.clientHeight) : innerHeight);
 function resize() {
-  renderer.setSize(innerWidth, innerHeight, false);
-  for (const s of SCENES) s.view?.resize(innerWidth, innerHeight);
+  renderer.setSize(viewW(), viewH(), false);
+  for (const s of SCENES) s.view?.resize(viewW(), viewH());
 }
 addEventListener('resize', resize);
+if (DOCK) new ResizeObserver(resize).observe(canvas);
 
 // Red line along the bottom when no OSC has arrived for a second, for scenes that don't draw one.
 const STALE_RED = new THREE.Color().setRGB(0.35, 0.06, 0.06, THREE.SRGBColorSpace), keepClear = new THREE.Color();
 function drawStaleMarker() {
-  const h = Math.max(4, Math.round(innerHeight * 0.012));
+  const h = Math.max(4, Math.round(viewH() * 0.012));
   const a = renderer.getClearAlpha();
   renderer.getClearColor(keepClear);
   renderer.setScissorTest(true);
-  renderer.setScissor(0, 0, innerWidth, h);
+  renderer.setScissor(0, 0, viewW(), h);
   renderer.setClearColor(STALE_RED, 1);
   renderer.clear(true, false, false);
   renderer.setScissorTest(false);
@@ -88,8 +101,8 @@ $scene.onchange = () => { setScene(SCENES.findIndex((s) => s.id === $scene.value
 function setScene(i) {
   cur = SCENES[(i % SCENES.length + SCENES.length) % SCENES.length];
   router = cur.router;
-  if (!cur.view) { cur.view = cur.mod.create(renderer); cur.view.resize(innerWidth, innerHeight); }
-  localStorage.setItem(SCENE_STORE, cur.id);
+  if (!cur.view) { cur.view = cur.mod.create(renderer); cur.view.resize(viewW(), viewH()); }
+  if (!FOLLOW) localStorage.setItem(SCENE_STORE, cur.id);
   history.replaceState(null, '', '#' + cur.id);
   $scene.value = cur.id;
   sel = Math.max(0, Math.min(sel, router.targets.length - 1));
@@ -118,9 +131,11 @@ function showSceneInfo() {
   document.getElementById('sceneInfoRetry').hidden = !info.retry;
   // Diagnostics: look at one layer's output, and measure again.
   const $view = document.getElementById('sceneInfoView');
-  document.getElementById('sceneInfoDiag').hidden = list.hidden || !info.views?.length;
+  // In the control window the layer list is always there; the measurements stay behind "why?".
+  document.getElementById('sceneInfoDiag').hidden = (list.hidden && !DOCK) || !info.views?.length;
   if (info.views && $view.options.length !== info.views.length + 1) {
     $view.replaceChildren(new Option('the finished picture', ''), ...info.views.map((v, i) => new Option(v, i)));
+    if (DOCK) $view.size = Math.min(10, $view.options.length);    // a list of the layers, not a dropdown
   }
   document.getElementById('sceneInfoDemo').hidden = !info.imported;
   // Shaders the project uses that aren't built in: name them, with buttons to add them.
@@ -139,7 +154,10 @@ const REVUZZ = SCENES.find((s) => s.id === 'revuzz');
 function showRevuzz() {
   localStorage.removeItem(REVUZZ.store);            // overrides belong to the project they were made on
   localStorage.setItem(SCENE_STORE, 'revuzz');
-  location.href = location.pathname + '#revuzz';    // also drops any ?revuzz=, which would win over an import
+  localStorage.setItem(RELOAD_STORE, String(Date.now()));   // the output window reloads with us
+  // Drops any ?revuzz=, which would win over an import, and keeps the app's own flags.
+  const keep = new URLSearchParams([...QUERY].filter(([k]) => k !== 'revuzz')).toString();
+  location.href = location.pathname + (keep ? '?' + keep : '') + '#revuzz';
   location.reload();
 }
 
@@ -191,6 +209,10 @@ function buildRoutes() {
     return li;
   }));
   $srcCount.textContent = router.sources.length;
+  if (DOCK && !router.sources.length) {
+    $sources.replaceChildren(Object.assign(document.createElement('li'), { className: 'hint',
+      textContent: 'Nothing received yet. Press play in ReBuzz; taps and parameters are listed here as they arrive.' }));
+  }
 }
 
 $smooth.onchange = () => { router.smooth = $smooth.checked; persist(); };
@@ -371,6 +393,7 @@ function updatePanel(shown) {
   });
   const used = new Set(router.targets.map((t) => router.route[t].src));
   for (const li of $sources.children) {
+    if (!li.dataset.addr) continue;                         // the control window's "nothing yet" line
     const v = router.vals.get(li.dataset.addr) ?? 0;
     li.lastChild.textContent = v.toFixed(3);
     li.classList.toggle('used', used.has(li.dataset.addr));
@@ -406,15 +429,55 @@ addEventListener('keydown', (e) => {
   else if (k === '0') { router.setSource(t, null); persist(); buildRoutes(); }
   else if (k === 's' || k === 'S') { router.smooth = !router.smooth; $smooth.checked = router.smooth; persist(); }
   else if (k === 'l' || k === 'L') { const d = document.getElementById('sourcesBox'); d.open = !d.open; }
-  else if (k === 'h' || k === 'H') document.getElementById('panel').classList.toggle('hidden');
-  else if (k === 'f' || k === 'F') {
+  else if ((k === 'h' || k === 'H') && !DOCK) document.getElementById('panel').classList.toggle('hidden');
+  else if ((k === 'f' || k === 'F') && !DOCK) {
     if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen();
   } else return;
   e.preventDefault();
 });
 
 // ?panel=0 starts with the panel hidden (H shows it), for a clean capture in OBS.
-if (new URLSearchParams(location.search).get('panel') === '0') document.getElementById('panel').classList.add('hidden');
+if (QUERY.get('panel') === '0' && !DOCK) document.getElementById('panel').classList.add('hidden');
+
+// ---- the desktop app's two windows ----------------------------------------------------------
+// Control window: the sources list stays open, and the preview can be switched off to leave the
+// whole GPU to the output window.
+const PREVIEW_STORE = 'revuzzjs.app.preview';
+let preview = true;
+if (DOCK) {
+  document.getElementById('sourcesBox').open = true;
+  document.querySelector('#sceneInfoDiag label').firstChild.textContent = 'layers (click one to preview the picture after it) ';
+  const $preview = document.getElementById('preview');
+  document.getElementById('previewBox').hidden = false;
+  preview = $preview.checked = localStorage.getItem(PREVIEW_STORE) !== '0';
+  canvas.classList.toggle('off', !preview);
+  $preview.onchange = () => {
+    preview = $preview.checked;
+    localStorage.setItem(PREVIEW_STORE, preview ? '1' : '0');
+    canvas.classList.toggle('off', !preview);
+    $preview.blur();
+  };
+}
+// Output window: follow what the control window saves. Both are the same origin, so its writes
+// to localStorage arrive here as storage events.
+if (FOLLOW) addEventListener('storage', (e) => {
+  if (e.storageArea !== localStorage) return;
+  if (e.key === RELOAD_STORE) {
+    // A project was imported or dropped. Start a moment after the control window, so two shader
+    // compiles don't land on the GPU at once.
+    setTimeout(() => { location.hash = '#revuzz'; location.reload(); }, 1200);
+    return;
+  }
+  if (e.key === SCENE_STORE) {
+    const i = SCENES.findIndex((s) => s.id === e.newValue);
+    if (i >= 0 && SCENES[i] !== cur) setScene(i);
+    return;
+  }
+  const s = SCENES.find((x) => x.store === e.key);
+  if (!s || !e.newValue) return;
+  try { s.router.load(JSON.parse(e.newValue)); } catch { return; }
+  if (s === cur) { $smooth.checked = router.smooth; buildRoutes(); }
+});
 
 // ---- frame loop ---------------------------------------------------------------------------
 setScene(SCENES.indexOf(cur));
@@ -428,7 +491,9 @@ renderer.setAnimationLoop(() => {
   // Only the visible scene's router steps; the others keep latching values.
   const shown = router.step();
   const ctx = { vals: router.vals, stale: router.stale, haveSong: router.haveSong, time: (now - t0) / 1000, dt };
-  cur.view.render(shown, ctx, router);
-  if (ctx.stale && !cur.marksStale) drawStaleMarker();
+  if (preview) {
+    cur.view.render(shown, ctx, router);
+    if (ctx.stale && !cur.marksStale) drawStaleMarker();
+  }
   if ((panelTick = (panelTick + 1) % 3) === 0) updatePanel(shown);   // ~20 Hz is plenty for text
 });

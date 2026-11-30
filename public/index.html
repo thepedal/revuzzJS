@@ -13,9 +13,12 @@
 <canvas id="gl"></canvas>
 
 <aside id="panel">
+  <section class="pane" id="paneScene">
+  <h2>Project and scene</h2>
   <header>
     <strong>ReVuzzJS</strong>
     <select id="scene" title="scene (N / Shift+N)"></select>
+    <label id="previewBox" title="Draw the preview here. The output window keeps running either way." hidden><input type="checkbox" id="preview" checked> preview</label>
     <span id="status" class="bad">connecting…</span>
   </header>
   <div id="song">no transport data</div>
@@ -37,11 +40,17 @@
     </div>
     <ul hidden></ul>
   </div>
+  </section>
+  <section class="pane" id="paneRouting">
+  <h2>Layers and parameters</h2>
   <table id="routes"></table>
   <div class="row">
     <label><input type="checkbox" id="smooth" checked> smoothing <kbd>S</kbd></label>
     <button id="reset" title="Forget saved routing and auto-route again">auto-route</button>
   </div>
+  </section>
+  <section class="pane" id="panePresets">
+  <h2>Presets</h2>
   <fieldset id="presets">
     <legend>presets <kbd>P</kbd></legend>
     <div class="row">
@@ -58,10 +67,14 @@
     </div>
     <div id="presetMsg"></div>
   </fieldset>
+  </section>
+  <section class="pane" id="paneSources">
+  <h2>Sources</h2>
   <details id="sourcesBox">
     <summary>sources (<span id="srcCount">0</span>) <kbd>L</kbd></summary>
     <ul id="sources"></ul>
   </details>
+  </section>
   <footer>
     <kbd>N</kbd> scene · <kbd>P</kbd> preset · <kbd>1</kbd>–<kbd id="targetKeys">6</kbd> target · <kbd>[</kbd><kbd>]</kbd> source · <kbd>+</kbd><kbd>-</kbd> gain ·
     <kbd>0</kbd> clear · <kbd>H</kbd> hide · <kbd>F</kbd> fullscreen

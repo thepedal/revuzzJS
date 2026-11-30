@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'">
+<title>ReVuzzJS</title>
+<link rel="stylesheet" href="control.css">
+</head>
+<body>
+<aside id="side">
+  <section class="pane" id="bridge">
+    <h2>Bridge</h2>
+    <div class="line big">
+      <span id="dot" class="dot"></span><span id="bridgeState">stopped</span>
+      <button id="toggle" class="primary">Start</button>
+    </div>
+    <div id="bridgeError" class="bad" hidden></div>
+    <div class="grid2">
+      <label for="oscPort" title="UDP port the ReBuzz machines send to: 9000 + their Port + setting">OSC in (UDP)</label>
+      <input id="oscPort" type="number" min="1" max="65535">
+      <label for="httpPort" title="Port the page is served on. Presets and imported projects are kept per port, so changing it starts with an empty library.">Page (HTTP)</label>
+      <input id="httpPort" type="number" min="1" max="65535">
+    </div>
+    <label class="check"><input type="checkbox" id="autostart"> start the bridge when the app opens</label>
+    <dl id="stats">
+      <dt>OSC</dt><dd id="rate">–</dd>
+      <dt>senders</dt><dd id="senders">–</dd>
+      <dt>viewers</dt><dd id="viewers" title="Pages connected to the bridge: this window, the output window, and any browsers">–</dd>
+    </dl>
+    <h3>Open in a browser</h3>
+    <ul id="urls"></ul>
+  </section>
+
+  <section class="pane" id="output">
+    <h2>Output window</h2>
+    <div class="line big">
+      <span id="outState">closed</span>
+      <button id="outToggle" class="primary">Open</button>
+    </div>
+    <div class="grid2">
+      <label for="display">Monitor</label><select id="display"></select>
+      <label for="size">Window size</label>
+      <select id="size">
+        <option value="1280x720">1280 × 720</option><option value="1920x1080">1920 × 1080</option>
+        <option value="2560x1440">2560 × 1440</option><option value="3840x2160">3840 × 2160</option>
+        <option value="960x540">960 × 540</option><option value="1080x1080">1080 × 1080 (square)</option>
+        <option value="1080x1920">1080 × 1920 (portrait)</option>
+      </select>
+      <label for="res" title="How many pixels a ReVuzz project is drawn with before it is scaled to the window. Heavy 3D projects cost per pixel.">Project detail</label>
+      <select id="res">
+        <option value="">720p (default)</option><option value="360">360p (lightest)</option><option value="540">540p</option>
+        <option value="1080">1080p (heavy)</option><option value="full">full window (heaviest)</option>
+      </select>
+    </div>
+    <label class="check"><input type="checkbox" id="fullscreen"> fullscreen on that monitor <kbd>F11</kbd></label>
+    <label class="check"><input type="checkbox" id="onTop"> keep on top</label>
+    <label class="check"><input type="checkbox" id="autoOpen"> open it when the app opens</label>
+    <p class="hint">In OBS add a Window Capture and pick <b>ReVuzzJS Output</b>. It follows the scene, routing and project you set here.</p>
+  </section>
+
+  <section class="pane grow" id="diag">
+    <h2>Diagnostics</h2>
+    <div class="grid2">
+      <label for="angle" title="How the app talks to the graphics card. Try OpenGL if a heavy project stalls under Direct3D. Applies after a restart.">Graphics</label>
+      <select id="angle">
+        <option value="default">default</option><option value="d3d11">Direct3D 11</option>
+        <option value="gl">OpenGL</option><option value="vulkan">Vulkan</option>
+      </select>
+    </div>
+    <div id="angleNote" class="warn" hidden>Applies after a restart. <button id="relaunch">restart now</button></div>
+    <div class="line">
+      <button id="reloadPanels" title="Load the panels again">reload panels</button>
+      <button id="copyLog">copy log</button>
+      <button id="devtools" title="Browser console for the panels: shader and import messages land there">console</button>
+    </div>
+    <pre id="log"></pre>
+    <div id="version" class="hint"></div>
+  </section>
+</aside>
+
+<main>
+  <div id="stopped">
+    <div>
+      <h1>ReVuzzJS</h1>
+      <p id="stoppedText">The bridge is stopped.</p>
+      <button id="startBig" class="primary">Start the bridge</button>
+    </div>
+  </div>
+</main>
+<script src="control.js"></script>
+</body>
+</html>
