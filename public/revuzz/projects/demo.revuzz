@@ -1,0 +1,172 @@
+{
+  "Version": 1,
+  "Osc": {
+    "Port": 9000
+  },
+  "Layers": [
+    {
+      "Name": "plasma",
+      "Shader": "plasma.frag",
+      "Kind": "Generator",
+      "Blend": "Normal",
+      "ParamBases": {
+        "uScale": 4.0,
+        "uSpeed": 0.6
+      },
+      "ColorBases": {
+        "uColorA": [
+          0.2,
+          0.06,
+          0.55
+        ],
+        "uColorB": [
+          0.95,
+          0.4,
+          0.25
+        ]
+      }
+    },
+    {
+      "Name": "disc",
+      "Shader": "disc.frag",
+      "Kind": "Generator",
+      "Blend": "Add",
+      "ParamBases": {
+        "uLevel": 0.2
+      },
+      "ColorBases": {
+        "uTint": [
+          1.0,
+          0.75,
+          0.4
+        ]
+      }
+    },
+    {
+      "Name": "trails",
+      "Shader": "zoomtrails.frag",
+      "Kind": "Generator",
+      "Blend": "Add",
+      "Feedback": true,
+      "ParamBases": {
+        "uLevel": 0.8,
+        "uDecay": 0.95,
+        "uZoom": 0.985,
+        "uRotate": 0.01
+      }
+    },
+    {
+      "Name": "rgb",
+      "Shader": "rgbshift.frag",
+      "Kind": "Effect",
+      "Blend": "Normal",
+      "ParamBases": {
+        "uAmount": 2.0
+      }
+    },
+    {
+      "Name": "vignette",
+      "Shader": "vignette.frag",
+      "Kind": "Effect",
+      "Blend": "Normal",
+      "ParamBases": {
+        "uAmount": 0.7
+      }
+    },
+    {
+      "Name": "tone",
+      "Shader": "tonemap_agx.frag",
+      "Kind": "Effect",
+      "Blend": "Normal",
+      "ParamBases": {
+        "uExposure": 1.2,
+        "uLook": 2.0
+      }
+    }
+  ],
+  "Mappings": [
+    {
+      "TargetLayer": "disc",
+      "TargetParam": "uLevel",
+      "AutoDiscover": true,
+      "Transform": {
+        "Gain": 3.5,
+        "ReleaseSeconds": 0.15
+      }
+    },
+    {
+      "TargetLayer": "trails",
+      "TargetParam": "uLevel",
+      "AutoDiscover": true,
+      "Transform": {
+        "Gain": 3.5,
+        "ReleaseSeconds": 0.08
+      }
+    },
+    {
+      "TargetLayer": "rgb",
+      "TargetParam": "uAmount",
+      "Source": "/rebuzz/song/beat",
+      "MathOps": [
+        {
+          "Kind": "Invert",
+          "Amount": 0
+        },
+        {
+          "Kind": "Power",
+          "Amount": 6
+        }
+      ],
+      "Transform": {
+        "Gain": 14,
+        "Offset": 1,
+        "ClampMin": 0,
+        "ClampMax": 20,
+        "ReleaseSeconds": 0.05
+      }
+    },
+    {
+      "TargetLayer": "trails",
+      "TargetParam": "uRotate",
+      "Source": "lfo/sine",
+      "Transform": {
+        "Gain": 0.04,
+        "Offset": -0.02,
+        "ClampMin": -0.05,
+        "ClampMax": 0.05
+      }
+    },
+    {
+      "TargetLayer": "plasma",
+      "TargetParam": "uSpeed",
+      "Bus": "drift",
+      "Transform": {
+        "Gain": 1.5,
+        "Offset": 0.3,
+        "ClampMin": 0,
+        "ClampMax": 5,
+        "AttackSeconds": 0.5,
+        "ReleaseSeconds": 0.5
+      }
+    },
+    {
+      "TargetLayer": "plasma",
+      "TargetParam": "uColorB@h",
+      "Bus": "drift",
+      "Phase": 0.5,
+      "Transform": {
+        "Gain": 0.12,
+        "Offset": 0.0,
+        "ClampMin": 0,
+        "ClampMax": 1
+      }
+    }
+  ],
+  "Automation": [],
+  "Mixers": [
+    {
+      "Name": "drift",
+      "Source": "lfo/triangle"
+    }
+  ]
+}

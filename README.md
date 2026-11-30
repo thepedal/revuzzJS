@@ -4,7 +4,7 @@ three.js visuals in the browser, driven live by ReBuzz over OSC. It receives the
 stream from [Pedal OSC](https://github.com/thepedal/pedal-osc) (audio taps) and
 [Pedal OSC Data](https://github.com/thepedal/pedal-osc-data) (transport and machine parameters).
 
-There are four scenes. Press `N` (or pick from the dropdown in the panel) to switch.
+There are five scenes. Press `N` (or pick from the dropdown in the panel) to switch.
 
 - **shader**: a port of `pedal-osc/receiver/shader.py`, with the same six routable targets, the same
   auto-routing and the same keys, and a routing panel in the page instead of console output.
@@ -17,6 +17,9 @@ There are four scenes. Press `N` (or pick from the dropdown in the panel) to swi
   unwinds the arms, onsets send shockwaves out through the field, the bar phase sweeps a ring of
   light from the centre to the rim, and the low, mid and high bands lift the inner disc, the middle
   and the rim.
+- **ReVuzz project**: a project from ReVuzz, the native OSC-to-GLSL
+  visualiser, drawn in the browser with ReVuzz's own `.frag` shaders, unchanged. See
+  [ReVuzz projects](#revuzz-projects).
 
 ![Routing panel over the shader](docs/screenshot.png)
 ![Ring tunnel](docs/tunnel.png)
@@ -125,6 +128,100 @@ Pick any source per target from its dropdown. Scroll on the gain value to adjust
 gains and smoothing are saved in the browser (localStorage). A saved source that isn't on the
 wire yet shows as "(waiting)" and lights up when it arrives. **auto-route** forgets the saved routing.
 
+### ReVuzz project
+
+Shows the demo project until you load your own. To load one, press **import…** in the presets box and
+pick the project's `.revuzz` file, or drop the file on the page. The page switches to this scene and
+reloads with the project, which stays loaded until you import another or press **demo**.
+
+A line under the transport says how many layers are drawn, and **why?** lists the ones left out. If the
+project uses shaders that aren't ReVuzz built-ins, the line below names them. Press **add folder…** and
+pick the folder that holds them (the project's `shaders/` folder, or your shader library): only the
+shaders this project uses are kept. **add shaders…** picks individual `.frag` files instead, and dropping
+`.frag` files on the page works too. A shader is matched by its file name, so a project that refers to
+`pedal_pack_01/aux_producers/x.frag` takes any `x.frag` you add. The project and its shaders are kept in
+this browser only. `sprawl.revuzz.nodes.json` is ReVuzz's node-layout file, not the project: pick
+`sprawl.revuzz`.
+
+`?revuzz=<file>.revuzz` loads a project from `public/revuzz/projects/` instead, for example
+`http://localhost:8080/?revuzz=mine.revuzz#revuzz`. See [ReVuzz projects](#revuzz-projects).
+
+The project's own mappings drive its params, with ReVuzz's rules, so nothing is auto-routed here. Every
+float param of every layer is still a target, named `<layer>.<Param>`, and its bar shows where the
+project has put it. A target the project maps reads "project mapping" in its dropdown. Pick a source
+there to override the project for that param: it then sweeps the param's declared min..max as the routed
+value goes 0..1. Clear it (`0` or ×) to hand the param back to the project.
+
+The demo stacks plasma, a disc, zoom trails, an RGB split, a vignette and the AgX tonemap. Its mappings:
+
+| Param | Driven by |
+|---|---|
+| disc `uLevel`, trails `uLevel` | the first tap `rms` to arrive (auto-discover), with a short release |
+| rgb `uAmount` | `song/beat`, inverted and raised to a power, so it kicks on each beat and decays |
+| trails `uRotate` | `lfo/sine`, swinging both ways |
+| plasma `uSpeed`, plasma `uColorB` hue | a mixer on `lfo/triangle`; the hue send is half a cycle out of phase |
+
+## ReVuzz projects
+
+ReVuzzJS can run ReVuzz shaders and read its `.revuzz` scene files.
+The shaders in `public/revuzz/shaders/` are copied unchanged from ReVuzz's `shaders/` folder: GLSL 4.60
+with a JSON `@revuzz` header. `public/revuzz/glsl.js` swaps the `#version` line for WebGL2's
+`#version 300 es` and a default precision, and that's the whole port. The 35 generators and effects
+(including feedback) compile as they are.
+
+`public/revuzz/stack.js` ports ReVuzz's layer stack: each layer draws into a
+half-float target (its own history if it uses feedback), then ReVuzz's `composite.frag` blends it over
+the accumulator with the layer's blend mode and opacity, and `present.frag` puts the result on screen.
+Shaders work in linear HDR, so end a stack with `tonemap_agx.frag` or `tonemap_aces.frag`, as in ReVuzz.
+Every layer gets `uTime`, `uBeat` and `uBar` (from `/rebuzz/song/`), `uResolution`, `uPrevious` and
+`uFeedback`. An aux producer (`"aux": true` in its header) draws into its own buffer instead of the
+picture, and the next effect that declares `uAux` reads it, paired in order as in ReVuzz.
+
+`public/revuzz/mapping.js` ports ReVuzz's mapping rules, so a project's `Mappings` and `Mixers` play
+back as authored:
+
+- the transform, in ReVuzz's order: gain and offset, curve (linear, exponential, logarithmic), attack and
+  release smoothing, clamp, invert, and the gate with hysteresis
+- the per-mapping phase offset, for the LFOs and the `song/beat` and `song/bar` ramps
+- the maths chain: Invert, Rectify, Power, Steps, Wrap, Fold, Sine, Smooth, Threshold, and the
+  second-source ops (× + − min max)
+- mixers (one input, many sends), auto-discover (first tap `rms`), and the ×3.5 default gain for tap
+  `rms` and `peak`
+- the built-in sources `lfo/sine`, `lfo/triangle`, `lfo/saw`, `lfo/square` and `lfo/random`, at ReVuzz's
+  default rates (ReVuzz doesn't save LFO rates in the project)
+- targets: a float param (clamped to its declared min..max), a layer's On/Off (`@enabled`), and one HSV
+  component of a colour param (`uTint@h`, `@s`, `@v`)
+
+Each frame every param goes back to its base, then mappings run in project order, so the last mapping on
+a param wins, as in ReVuzz.
+
+3D layers follow ReVuzz's deferred pipeline: a `camera` layer places the shared eye, `geometry` layers
+raymarch into a G-buffer (albedo, normal and hit distance, material, depth), and a `light` layer
+(`lighting.frag`) shades it. Image slots (`"textures"` in a header, such as the environment map of
+`sky_ibl.frag` and `lighting.frag`) take `.hdr`, `.exr`, `.png`, `.jpg` and `.webp` files: the panel
+names the files a project needs, and "add files…" or dropping them on the panel adds them. They are
+kept in the browser (IndexedDB), not uploaded anywhere.
+
+Not yet supported: shadow maps (the light pass uses its traced shadows), projector and simulate layers,
+video and text slots, and automation tracks.
+
+Starting a project:
+
+- Shaders are compiled before the first frame, one at a time, with progress in the panel. Large
+  raymarchers can take several seconds each on Windows.
+- The picture is drawn at 1280×720's worth of pixels and scaled to the window. `?res=1080` (a height)
+  or `?res=full` changes that, e.g. `http://localhost:8080/?res=1080#revuzz`.
+- If a project doesn't finish starting (the tab froze or was killed), it's put on hold on the next
+  visit, with a "try again" button, so the other scenes stay reachable.
+- A second after the first frames the renderer measures every layer's output. "why?" lists the result:
+  which layers draw something, which are black or contain NaNs, GL errors, shaders that failed to
+  compile, and missing browser features. The "show" menu next to it puts the picture after any one
+  layer, or a G-buffer target, on screen.
+
+To use your own project, import it from the panel (see [the scene](#revuzz-project)). To ship one with
+the page instead, copy the `.revuzz` file into `public/revuzz/projects/` and any shader it uses that isn't
+already there into `public/revuzz/shaders/`.
+
 ## Presets
 
 A preset is a named snapshot of every scene's routing (sources, gains, smoothing) plus the scene
@@ -147,7 +244,7 @@ Export them and keep the files next to the songs.
 
 | Key | Action |
 |---|---|
-| `N` / `Shift+N` | next / previous scene (also `#shader`, `#tunnel`, `#terrain` or `#particles` in the URL) |
+| `N` / `Shift+N` | next / previous scene (also `#shader`, `#tunnel`, `#terrain`, `#particles` or `#revuzz` in the URL) |
 | `P` / `Shift+P` | next / previous preset |
 | `1`–`9` | select target (as many as the scene has; click the name for targets past 9) |
 | `[` `]` | cycle that target's source |
@@ -170,6 +267,7 @@ the top are dimmed when no `/rebuzz/song` data is arriving.
 - `public/main.js`: renderer, scene switching, panel and keys.
 - `public/scenes/*.js`: one file per scene, exporting its routing spec (`routes`) and `create(renderer)`.
   To add a scene, copy one, then list it in `SCENES` at the top of `main.js`.
+- `public/revuzz/`: ReVuzz shaders, projects and the layer stack that runs them (see [ReVuzz projects](#revuzz-projects)).
 - `tools/fake-rebuzz.js`: test sender.
-- `npm test`: decoder, routing and preset tests.
+- `npm test`: decoder, routing, preset, ReVuzz loader and ReVuzz mapping tests.
 - `deploy/mediamtx/`: config and setup script for streaming to remote viewers through MediaMTX.

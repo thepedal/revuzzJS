@@ -6,6 +6,9 @@ import * as shader from './scenes/shader.js';
 import * as tunnel from './scenes/tunnel.js';
 import * as terrain from './scenes/terrain.js';
 import * as particles from './scenes/particles.js';
+import * as revuzz from './scenes/revuzz.js';
+import { classifyImport, readImport, writeImport, addShaders, imageNames, IMAGE_EXT } from './revuzz/project.js';
+import { putMedia, clearMedia } from './revuzz/media.js';
 
 // ---- scenes -------------------------------------------------------------------------------
 // To add a scene: write public/scenes/<id>.js exporting `routes` and `create(renderer)`
@@ -15,6 +18,7 @@ const SCENES = [
   { id: 'tunnel', name: 'ring tunnel', mod: tunnel, store: 'revuzzjs.routing.tunnel.v1' },
   { id: 'terrain', name: 'spectrum terrain', mod: terrain, store: 'revuzzjs.routing.terrain.v1' },
   { id: 'particles', name: 'particle field', mod: particles, store: 'revuzzjs.routing.particles.v1' },
+  { id: 'revuzz', name: 'ReVuzz project', mod: revuzz, store: 'revuzzjs.routing.revuzz.v2' },
 ];
 const SCENE_STORE = 'revuzzjs.scene';
 
@@ -88,9 +92,55 @@ function setScene(i) {
   localStorage.setItem(SCENE_STORE, cur.id);
   history.replaceState(null, '', '#' + cur.id);
   $scene.value = cur.id;
-  sel = Math.min(sel, router.targets.length - 1);
+  sel = Math.max(0, Math.min(sel, router.targets.length - 1));
   $smooth.checked = router.smooth;
+  showSceneInfo();
   buildRoutes();
+}
+
+// ---- scene info (the ReVuzz scene: which project loaded, and what was left out) ---------------
+const $info = document.getElementById('sceneInfo');
+function showSceneInfo() {
+  const info = cur.mod.info;
+  $info.hidden = !info;
+  if (!info) return;
+  info.changed = () => { if (cur.mod.info === info) showSceneInfo(); };
+  $info.className = info.bad ? 'bad' : '';
+  document.getElementById('sceneInfoText').textContent = info.text + (info.skipped.length ? ` · ${info.skipped.length} left out` : '');
+  const list = $info.querySelector('ul');
+  const lines = [...info.skipped, ...info.notes, ...(info.diag ?? [])];
+  const was = list.hidden, first = !list.dataset.for;
+  list.replaceChildren(...lines.map((t) => Object.assign(document.createElement('li'), { textContent: t })));
+  // Open the list by itself when something is wrong; otherwise leave it as the user had it.
+  if (first || info.bad !== (list.dataset.for === 'bad')) list.hidden = !info.bad; else list.hidden = was;
+  list.dataset.for = info.bad ? 'bad' : 'ok';
+  document.getElementById('sceneInfoWhy').hidden = !lines.length;
+  document.getElementById('sceneInfoRetry').hidden = !info.retry;
+  // Diagnostics: look at one layer's output, and measure again.
+  const $view = document.getElementById('sceneInfoView');
+  document.getElementById('sceneInfoDiag').hidden = list.hidden || !info.views?.length;
+  if (info.views && $view.options.length !== info.views.length + 1) {
+    $view.replaceChildren(new Option('the finished picture', ''), ...info.views.map((v, i) => new Option(v, i)));
+  }
+  document.getElementById('sceneInfoDemo').hidden = !info.imported;
+  // Shaders the project uses that aren't built in: name them, with buttons to add them.
+  const $missing = document.getElementById('sceneInfoMissing');
+  $missing.hidden = !info.missingFiles.length;
+  $missing.querySelector('span').textContent = `needs ${info.missingFiles.join(', ')}`;
+}
+document.getElementById('sceneInfoWhy').onclick = () => { const l = $info.querySelector('ul'); l.hidden = !l.hidden; showSceneInfo(); };
+document.getElementById('sceneInfoRetry').onclick = () => cur.mod.info?.retry?.();
+document.getElementById('sceneInfoCheck').onclick = () => cur.mod.info?.check?.();
+document.getElementById('sceneInfoView').onchange = (e) => cur.mod.info?.setView?.(e.target.value === '' ? -1 : Number(e.target.value));
+document.getElementById('sceneInfoDemo').onclick = async () => { writeImport(localStorage, null); await clearMedia().catch(() => {}); showRevuzz(); };
+
+// The ReVuzz scene reads its project when the page loads, so a new project means a reload.
+const REVUZZ = SCENES.find((s) => s.id === 'revuzz');
+function showRevuzz() {
+  localStorage.removeItem(REVUZZ.store);            // overrides belong to the project they were made on
+  localStorage.setItem(SCENE_STORE, 'revuzz');
+  location.href = location.pathname + '#revuzz';    // also drops any ?revuzz=, which would win over an import
+  location.reload();
 }
 
 // ---- routing panel ------------------------------------------------------------------------
@@ -111,13 +161,15 @@ function buildRoutes() {
   const help = router.spec.help || {};
   router.targets.forEach((t, i) => {
     const tr = document.createElement('tr');
-    const opts = ['<option value="">— none —</option>']
+    // A scene can say what drives an unrouted target (the ReVuzz scene: the project's own mapping).
+    const none = router.spec.note?.[t] || 'none';
+    const opts = [`<option value="">— ${esc(none)} —</option>`]
       .concat(router.sources.map((a) => `<option value="${esc(a)}">${esc(short(a))}</option>`));
     const src = router.route[t].src;
     if (src && !router.sources.includes(src)) opts.push(`<option value="${esc(src)}">${esc(short(src))} (waiting)</option>`);
-    tr.innerHTML = `<td class="name" title="${help[t] || ''}">${i + 1} ${t}</td>
+    tr.innerHTML = `<td class="name" title="${esc(help[t] || '')}">${i + 1} ${esc(router.spec.display?.[t] ?? t)}</td>
       <td><div class="bar"><i></i></div></td>
-      <td><select>${opts.join('')}</select></td>
+      <td><select name="route${i}">${opts.join('')}</select></td>
       <td class="gain" title="drag or scroll to change gain"></td>
       <td><button title="clear">×</button></td>`;
     const select = tr.querySelector('select');
@@ -152,7 +204,6 @@ const ACTIVE_STORE = 'revuzzjs.preset.active';
 const $preset = document.getElementById('preset');
 const $presetName = document.getElementById('presetName');
 const $presetMsg = document.getElementById('presetMsg');
-const $presetFile = document.getElementById('presetFile');
 let active = library.has(localStorage.getItem(ACTIVE_STORE)) ? localStorage.getItem(ACTIVE_STORE) : '';
 let msgTimer = 0;
 
@@ -234,23 +285,70 @@ document.getElementById('presetExportAll').onclick = () => {
   download(presets.toFile(names.map((n) => library.get(n))), 'revuzzjs-presets.revuzz.json');
   presetMsg(`exported ${names.length} preset${names.length > 1 ? 's' : ''}`, 'ok');
 };
-document.getElementById('presetImport').onclick = () => $presetFile.click();
-$presetFile.onchange = async () => {
+// Everything that can be imported goes through here, from the import… button, the "add shaders…"
+// buttons and files dropped on the page: presets (.json), a ReVuzz project (.revuzz) and its shaders (.frag).
+async function importFiles(files, { assetsOnly = false } = {}) {
   const added = [], errors = [];
-  for (const f of $presetFile.files) {
+  let proj = null;
+  const frags = {}, images = [];
+  for (const f of files) {
+    if (IMAGE_EXT.test(f.name)) { images.push(f); continue; }
+    if (!/\.(json|revuzz|frag)$/i.test(f.name)) continue;     // a picked folder holds fonts, videos, notes
+    if (assetsOnly && !/\.frag$/i.test(f.name)) continue;      // "add files / folder": never swap the project
+    const text = await f.text();
+    const c = classifyImport(f.name, text);
+    if (c.kind === 'shader') { frags[f.name] = text; continue; }
+    if (c.kind === 'project') { proj = { name: f.name, text }; continue; }
+    if (c.kind === 'sidecar') { errors.push(c.hint); continue; }
     try {
-      const { presets: list, errors: bad } = presets.parseFile(await f.text());
+      const { presets: list, errors: bad } = presets.parseFile(text);
       for (const p of list) added.push(library.put(p).name);
       errors.push(...bad.map((m) => `${f.name}: ${m}`));
     } catch (e) { errors.push(`${f.name}: ${e.message}`); }
   }
-  $presetFile.value = '';
+  const nAssets = Object.keys(frags).length + images.length;
+  if (proj || nAssets) {
+    // Shaders and images go to the project picked with them, else to the one already loaded.
+    // Re-importing the same project keeps the files it already had.
+    const stored = readImport(localStorage);
+    const same = stored?.name === proj?.name;
+    const imp = proj ? { ...proj, shaders: same ? stored.shaders : {} } : stored;
+    if (!imp) errors.push('load the .revuzz project first, then add its files');
+    else {
+      const used = addShaders(imp, frags);
+      const wanted = imageNames(imp.text), keep = images.filter((f) => wanted.has(f.name));
+      if (!proj && !used.length && !keep.length) errors.push(`none of those ${nAssets} files are used by ${imp.name}`);
+      else {
+        try {
+          if (proj && !same) await clearMedia();
+          for (const f of keep) await putMedia(f.name, f);
+          writeImport(localStorage, imp);
+          showRevuzz();
+          return;
+        } catch (e) { console.warn('import:', e); errors.push(`${imp.name} and its files are too big for the browser's storage`); }
+      }
+    }
+  }
   if (added.length === 1 && !errors.length) { recall(added[0]); presetMsg(`imported and recalled "${added[0]}"`, 'ok'); return; }
   buildPresets();
   const text = [added.length ? `imported ${added.length}: ${added.join(', ')}` : '', ...errors].filter(Boolean).join(' · ');
   presetMsg(text || 'nothing imported', errors.length ? 'bad' : 'ok');
-  if (errors.length) console.warn('preset import:', errors);
-};
+  if (errors.length) console.warn('import:', errors);
+}
+for (const [button, input] of [['presetImport', 'presetFile'], ['shaderAdd', 'shaderFile'], ['shaderAddDir', 'shaderDir']]) {
+  const $in = document.getElementById(input);
+  document.getElementById(button).onclick = () => $in.click();
+  $in.onchange = async () => { const files = [...$in.files]; $in.value = ''; await importFiles(files, { assetsOnly: input !== 'presetFile' }); };
+}
+// Drop files anywhere on the page.
+addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); document.body.classList.add('drop'); } });
+addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('drop'); });
+addEventListener('drop', (e) => {
+  if (!e.dataTransfer?.files.length) return;
+  e.preventDefault();
+  document.body.classList.remove('drop');
+  importFiles([...e.dataTransfer.files]);
+});
 
 function cyclePreset(step) {
   const names = library.names();
@@ -297,6 +395,7 @@ addEventListener('keydown', (e) => {
   if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT' || e.ctrlKey || e.metaKey || e.altKey) return;
   const t = router.targets[sel];
   const k = e.key;
+  if (!t && '[]{}+-=_0'.includes(k)) return;            // a scene with no targets (an empty ReVuzz project)
   if (k >= '1' && k <= '9') { if (Number(k) <= router.targets.length) sel = Number(k) - 1; }
   else if (k === 'n' || k === 'N') setScene(SCENES.indexOf(cur) + (e.shiftKey ? -1 : 1));
   else if (k === 'p' || k === 'P') cyclePreset(e.shiftKey ? -1 : 1);
@@ -313,6 +412,9 @@ addEventListener('keydown', (e) => {
   } else return;
   e.preventDefault();
 });
+
+// ?panel=0 starts with the panel hidden (H shows it), for a clean capture in OBS.
+if (new URLSearchParams(location.search).get('panel') === '0') document.getElementById('panel').classList.add('hidden');
 
 // ---- frame loop ---------------------------------------------------------------------------
 setScene(SCENES.indexOf(cur));

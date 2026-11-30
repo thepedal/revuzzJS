@@ -1,0 +1,132 @@
+// Read a ReVuzz project (.revuzz, the JSON scene file ReVuzz saves; see ReVuzz Project/ProjectDto.cs)
+// and keep the layers this browser port can draw. No DOM or three.js here, so it can be unit tested.
+//
+// What's used:     Layers[].Name, Shader, Kind, Blend, Opacity, Enabled, Feedback, ParamBases, ColorBases
+// Mappings and Mixers are read by mapping.js from the same file (parseProject returns it as `project`).
+// Also used:      Layers[].Textures (image inputs, by file name; see media.js)
+// What's ignored:  Automation, video and text slots, and projector and simulate layers.
+
+import { SUPPORTED_KINDS } from './glsl.js';
+
+// ReVuzz BlendMode codes, as composite.frag reads them from uBlend.
+export const BLEND = { normal: 0, add: 1, multiply: 2, screen: 3 };
+
+export function blendCode(name) {
+  return BLEND[String(name ?? 'normal').toLowerCase()] ?? 0;
+}
+
+// "pack/sub/x.frag" or "pack\\x.frag" -> "x.frag"; null if it isn't a .frag name.
+export function shaderFile(ref) {
+  const base = String(ref ?? '').split(/[\\/]/).pop();
+  return /^[\w.-]+\.frag$/.test(base) ? base : null;
+}
+
+export const IMAGE_EXT = /\.(png|jpe?g|webp|bmp|hdr|exr)$/i;
+
+// "media\\sky.hdr" -> "sky.hdr"
+const baseName = (ref) => String(ref ?? '').split(/[\\/]/).pop();
+
+// A layer's image inputs, { sampler name: file name }. A video (or anything else that isn't a still
+// image) is left out; the legacy single Video slot is uVideo.
+function layerImages(l) {
+  const out = {};
+  const slots = { ...(l?.Video ? { uVideo: l.Video } : {}), ...(l?.Textures ?? {}) };
+  for (const [slot, ref] of Object.entries(slots)) {
+    const file = baseName(ref);
+    if (IMAGE_EXT.test(file)) out[slot] = file;
+  }
+  return out;
+}
+
+// The image file names a project's layers use.
+export function imageNames(text) {
+  try { return new Set(JSON.parse(text).Layers.flatMap((l) => Object.values(layerImages(l)))); }
+  catch { return new Set(); }
+}
+
+// Returns { layers: [...], skipped: [{ name, reason }], project }. Names are made unique, since routing
+// targets are named after them.
+export function parseProject(json) {
+  const p = typeof json === 'string' ? JSON.parse(json) : json;
+  if (!p || typeof p !== 'object' || !Array.isArray(p.Layers)) throw new Error('not a ReVuzz project (no Layers)');
+  const layers = [], skipped = [], used = new Set();
+  for (const l of p.Layers) {
+    const kind = String(l.Kind ?? 'Generator').toLowerCase();
+    const name = String(l.Name || String(l.Shader ?? '').replace(/\.frag$/, '') || 'layer');
+    if (!SUPPORTED_KINDS.has(kind)) { skipped.push({ name, reason: `${kind} layers aren't in the browser port yet` }); continue; }
+    // ReVuzz stores a library shader by its path under shaders/ ("pedal_pack_01/aux_producers/x.frag").
+    // Here shaders are looked up by file name alone, as an import holds them.
+    const shader = shaderFile(l.Shader);
+    if (!shader) { skipped.push({ name, reason: `shader "${l.Shader}" is not a .frag name` }); continue; }
+    let unique = name, n = 2;
+    while (used.has(unique)) unique = `${name}${n++}`;
+    used.add(unique);
+    layers.push({
+      name: unique,
+      shader,
+      kind,
+      blend: blendCode(l.Blend),
+      opacity: Number.isFinite(l.Opacity) ? l.Opacity : 1,
+      enabled: l.Enabled !== false,
+      feedback: !!l.Feedback,
+      bases: { ...(l.ParamBases ?? {}) },
+      colors: { ...(l.ColorBases ?? {}) },
+      textures: layerImages(l),          // { uEnvMap: 'studio.hdr' }: image inputs, by file name
+    });
+  }
+  return { layers, skipped, project: p };
+}
+
+// ---- importing a project from the page ---------------------------------------------------------
+
+export const IMPORT_STORE = 'revuzzjs.revuzz.import';
+
+// What a file picked in the import dialog is, from its name and text:
+//   { kind: 'project', data }   a .revuzz scene file (any JSON with a Layers list)
+//   { kind: 'shader' }          a .frag
+//   { kind: 'image' }           a still image (an environment map or a texture)
+//   { kind: 'sidecar', hint }   ReVuzz's <project>.revuzz.nodes.json node-layout file, which holds no scene
+//   { kind: 'other' }           anything else (a ReVuzzJS preset, or not for us)
+export function classifyImport(name, text) {
+  const lower = String(name).toLowerCase();
+  if (lower.endsWith('.frag')) return { kind: 'shader' };
+  if (IMAGE_EXT.test(lower)) return { kind: 'image' };
+  if (lower.endsWith('.nodes.json')) {
+    return { kind: 'sidecar', hint: `${name} is ReVuzz's node-layout file, not the project. Pick ${name.slice(0, -'.nodes.json'.length)} instead` };
+  }
+  let data;
+  try { data = JSON.parse(text); } catch { return { kind: 'other' }; }
+  if (data && typeof data === 'object' && !Array.isArray(data) && Array.isArray(data.Layers)) return { kind: 'project', data };
+  return { kind: 'other' };
+}
+
+// The stored import: { name, text, shaders: { 'x.frag': '<glsl>' } }, or null.
+export function readImport(storage) {
+  try {
+    const v = JSON.parse(storage.getItem(IMPORT_STORE));
+    if (v && typeof v.text === 'string') return { name: String(v.name ?? 'project'), text: v.text, shaders: { ...(v.shaders ?? {}) } };
+  } catch {}
+  return null;
+}
+
+export function writeImport(storage, imp) {
+  if (imp) storage.setItem(IMPORT_STORE, JSON.stringify(imp)); else storage.removeItem(IMPORT_STORE);
+}
+
+// The .frag file names a project's layers use (all kinds, so the list stays right as more kinds port).
+export function shaderNames(text) {
+  try { return new Set(JSON.parse(text).Layers.map((l) => shaderFile(l?.Shader)).filter(Boolean)); }
+  catch { return new Set(); }
+}
+
+// Merge picked shaders into an import, keeping only the ones its project uses, so that picking a whole
+// shaders folder doesn't fill the browser's storage. Returns the names that were added.
+export function addShaders(imp, frags) {
+  const wanted = shaderNames(imp.text), added = [];
+  for (const [name, src] of Object.entries(frags)) {
+    if (!wanted.has(name)) continue;
+    imp.shaders[name] = src;
+    added.push(name);
+  }
+  return added;
+}
