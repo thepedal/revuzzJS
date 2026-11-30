@@ -30,3 +30,47 @@ jobs:
           name: ReVuzzJS-windows
           path: dist/*.exe
           if-no-files-found: error
+
+  # On main only: publish the two .exe files as a GitHub Release named after the version in
+  # package.json (v0.2.0, ...). A version that already has a release is left alone, so a release
+  # appears once per version bump and its files never change afterwards.
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        run: echo "tag=v$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+      - id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.existing.outputs.found == 'false'
+        uses: actions/download-artifact@v4
+        with:
+          name: ReVuzzJS-windows
+          path: dist
+      - if: steps.existing.outputs.found == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          cat > notes.md <<'NOTES'
+          Windows desktop app, 64-bit.
+
+          - **ReVuzzJS-Setup** installs the app (Start menu entry, uninstaller). It installs over an earlier version.
+          - **ReVuzzJS-Portable** runs without installing.
+
+          The build is not code-signed, so Windows SmartScreen warns on first run: choose **More info**, then **Run anyway**.
+          NOTES
+          gh release create "$TAG" dist/*.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "ReVuzzJS $TAG" --notes-file notes.md
