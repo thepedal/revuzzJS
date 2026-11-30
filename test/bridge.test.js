@@ -1,0 +1,51 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import dgram from 'node:dgram';
+import { WebSocket } from 'ws';
+import { createBridge } from '../lib/bridge.js';
+
+const OSC = 39000 + (process.pid % 500), HTTP = OSC + 1000;
+const once = (em, ev) => new Promise((r) => em.once(ev, r));
+
+test('bridge serves the page, forwards OSC, and can stop and start again', async () => {
+  const bridge = createBridge({ oscHost: '127.0.0.1', oscPort: OSC, httpPort: HTTP });
+  const logs = [];
+  bridge.on('log', (l) => logs.push(l));
+  for (let round = 0; round < 2; round++) {
+    await bridge.start();
+    assert.equal(bridge.running, true);
+    const page = await fetch(`http://127.0.0.1:${HTTP}/`);
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /ReVuzzJS/);
+    assert.equal((await fetch(`http://127.0.0.1:${HTTP}/three/build/three.module.js`)).status, 200);
+    assert.equal((await fetch(`http://127.0.0.1:${HTTP}/..%2fpackage.json`)).status, 404);
+
+    const ws = new WebSocket(`ws://127.0.0.1:${HTTP}/osc`);
+    await once(ws, 'open');
+    const got = once(ws, 'message');
+    const udp = dgram.createSocket('udp4');
+    udp.send(Buffer.from('/x\0\0,f\0\0\0\0\0\0'), OSC, '127.0.0.1');
+    assert.equal((await got).toString('latin1').slice(0, 2), '/x');
+    udp.close();
+    assert.equal(bridge.stats().totalPackets, 1);
+    assert.equal(bridge.stats().browsers, 1);
+
+    const closed = once(ws, 'close');
+    await bridge.stop();
+    await closed;
+    assert.equal(bridge.running, false);
+    await assert.rejects(fetch(`http://127.0.0.1:${HTTP}/`));
+  }
+  assert.ok(logs.some((l) => l.startsWith('OSC sender seen')));
+});
+
+test('a taken port gives a readable error and leaves the bridge stopped', async () => {
+  const a = createBridge({ oscHost: '127.0.0.1', oscPort: OSC + 2, httpPort: HTTP + 2 });
+  const b = createBridge({ oscHost: '127.0.0.1', oscPort: OSC + 3, httpPort: HTTP + 2 });
+  await a.start();
+  await assert.rejects(b.start(), /Port \d+ is taken.*page port/);
+  assert.equal(b.running, false);
+  await a.stop();
+  await b.start();          // the UDP socket from the failed start was released
+  await b.stop();
+});

@@ -7,11 +7,74 @@
   "license": "GPL-3.0-or-later",
   "scripts": {
     "start": "node bridge.js",
+    "app": "electron .",
     "fake": "node tools/fake-rebuzz.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "dist": "electron-builder --win --x64 --publish never"
   },
   "dependencies": {
     "three": "^0.170.0",
     "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8"
+  },
+  "main": "app/main.js",
+  "author": "thepedal",
+  "build": {
+    "appId": "net.thepedal.revuzzjs",
+    "productName": "ReVuzzJS",
+    "files": [
+      "app/**",
+      "lib/**",
+      "public/**",
+      "bridge.js",
+      "LICENSE",
+      "!node_modules/three/**"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "ReVuzzJS-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "ReVuzzJS-Portable-${version}.${ext}"
+    },
+    "publish": null,
+    "extraResources": [
+      {
+        "from": "node_modules/three",
+        "to": "three",
+        "filter": [
+          "package.json",
+          "LICENSE",
+          "build/three.module.js",
+          "build/three.core.js",
+          "build/three.webgpu.js",
+          "build/three.tsl.js",
+          "examples/jsm/**"
+        ]
+      }
+    ]
   }
 }

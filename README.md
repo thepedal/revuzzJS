@@ -56,6 +56,42 @@ then open `http://<bridge-ip>:8080/` from any browser.
 To let people watch from elsewhere, OBS can stream the page and the ReBuzz audio to a MediaMTX
 server you run yourself: see [deploy/mediamtx](deploy/mediamtx/README.md).
 
+## Desktop app
+
+The same thing as one Windows program, with no terminal: its own window with panels, a Start/Stop
+button for the bridge, and a separate clean output window for OBS or a second monitor.
+
+![The desktop app's control window](docs/app.png)
+
+```bash
+npm install
+npm run app
+```
+
+Or build an installer and a portable `.exe` into `dist/` with `npm run dist` (on Windows). Every pull
+request and every push to `main` also builds both on GitHub: open the run under **Actions > Windows
+app** and download **ReVuzzJS-windows** from its Artifacts. The build is not code-signed, so Windows
+SmartScreen asks before the first run ("More info", then "Run anyway").
+
+- **Bridge**: Start/Stop, the OSC and page ports, packets per second, who is sending, and the page's
+  addresses for a browser on this computer or another one on the network. The bridge starts with the
+  app unless you untick that. Windows Firewall asks once, because the bridge listens on the network.
+- **Output window**: only the picture, titled `ReVuzzJS Output` for an OBS Window Capture. Pick the
+  monitor, the window size, fullscreen (`F11`, `Esc` leaves), and how much detail a ReVuzz project is
+  drawn with. It follows the scene, routing, presets and project chosen in the control window, and
+  keeps drawing while it is covered.
+- **Project and scene**, **Layers and parameters**, **Presets**, **Sources**: the page's panel, laid
+  out as panes around a preview. Everything works as in the browser, including dropping a `.revuzz`
+  project and its files on the window. For a ReVuzz project the layer list shows the picture after
+  any one layer, in the preview only. Untick **preview** to leave the whole GPU to the output window.
+- **Diagnostics**: the bridge log, the page's console, and the graphics backend (Direct3D 11, OpenGL
+  or Vulkan, applied after a restart) for a machine where a heavy project stalls the GPU.
+
+`npm start` and a plain browser still work as before, and can run instead of the app (not at the same
+time on the same ports). Presets and imported projects are kept per program and per page port: the
+app does not see the ones saved in Brave, so export them there and import them here. Settings are in
+`%APPDATA%\revuzzjs\config.json`.
+
 ## Targets
 
 Each scene has its own targets and its own saved routing. Every source can drive any target, so an
@@ -268,6 +304,8 @@ the top are dimmed when no `/rebuzz/song` data is arriving.
 - `public/scenes/*.js`: one file per scene, exporting its routing spec (`routes`) and `create(renderer)`.
   To add a scene, copy one, then list it in `SCENES` at the top of `main.js`.
 - `public/revuzz/`: ReVuzz shaders, projects and the layer stack that runs them (see [ReVuzz projects](#revuzz-projects)).
+- `lib/bridge.js`: the bridge as a module; `bridge.js` and the desktop app both run it.
+- `app/`: the desktop app (Electron): `main.js` runs the bridge and the windows, `control.*` is the control window's own panels.
 - `tools/fake-rebuzz.js`: test sender.
 - `npm test`: decoder, routing, preset, ReVuzz loader and ReVuzz mapping tests.
 - `deploy/mediamtx/`: config and setup script for streaming to remote viewers through MediaMTX.

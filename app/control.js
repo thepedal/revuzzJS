@@ -1,0 +1,117 @@
+// The control window's own panels (bridge, output window, diagnostics). The rest of the window is
+// the page the bridge serves, in ?ui=dock mode, which the main process lays over <main>.
+const api = window.revuzzApp;
+const $ = (id) => document.getElementById(id);
+let st = null, busy = false;
+
+const set = (patch) => api.request('set-config', patch);
+
+function render() {
+  if (!st) return;
+  const c = st.config, on = st.running;
+  $('dot').className = 'dot ' + (on ? (st.stats?.packets ? 'ok' : 'warn') : st.error ? 'bad' : '');
+  $('bridgeState').textContent = busy ? 'working…' : on ? 'running' : 'stopped';
+  $('toggle').textContent = on ? 'Stop' : 'Start';
+  $('toggle').classList.toggle('stop', on);
+  $('toggle').disabled = $('startBig').disabled = busy;
+  $('bridgeError').hidden = !st.error;
+  $('bridgeError').textContent = st.error;
+  for (const id of ['oscPort', 'httpPort']) {
+    $(id).disabled = on;
+    if (document.activeElement !== $(id)) $(id).value = c[id];
+  }
+  $('autostart').checked = c.autostart;
+  renderStats();
+
+  const urls = on ? [st.pageUrl, ...st.lanUrls] : [];
+  $('urls').replaceChildren(...urls.map((u, i) => {
+    const li = document.createElement('li');
+    const span = Object.assign(document.createElement('span'), { textContent: u, title: i ? 'For other devices on your network' : 'On this computer' });
+    const open = Object.assign(document.createElement('button'), { textContent: 'open', onclick: () => api.request('open-browser', u) });
+    const copy = Object.assign(document.createElement('button'), { textContent: 'copy', onclick: () => api.request('copy', u) });
+    li.append(span, open, copy);
+    return li;
+  }));
+  if (!on) $('urls').replaceChildren(Object.assign(document.createElement('li'), { className: 'hint', textContent: 'Start the bridge to serve the page.' }));
+
+  const o = c.output;
+  $('outState').textContent = st.output.open ? (st.output.fullscreen ? 'open, fullscreen' : 'open') : 'closed';
+  $('outToggle').textContent = st.output.open ? 'Close' : 'Open';
+  $('outToggle').classList.toggle('stop', st.output.open);
+  $('outToggle').disabled = !on && !st.output.open;
+  $('display').replaceChildren(...st.displays.map((d) => new Option(d.label, d.id)));
+  $('display').value = st.displays.some((d) => d.id === o.display) ? o.display : st.displays[0]?.id;
+  $('size').value = o.size; $('res').value = o.res;
+  $('fullscreen').checked = st.output.open ? st.output.fullscreen : o.fullscreen;
+  $('onTop').checked = o.onTop; $('autoOpen').checked = o.autoOpen;
+
+  $('angle').value = c.angle;
+  $('angleNote').hidden = c.angle === st.angleNow;
+  $('version').textContent = `ReVuzzJS ${st.version}`;
+
+  // While the bridge runs the main process lays the page over <main>; the start card is underneath.
+  $('stopped').hidden = on;
+  $('stoppedText').textContent = st.error || 'The bridge is stopped. Start it to receive OSC from ReBuzz and load the panels.';
+  $('stoppedText').className = st.error ? 'bad' : '';
+}
+
+function renderStats() {
+  const s = st?.running ? st.stats : null;
+  $('rate').textContent = s ? `${Math.round(s.packets / s.seconds)} pkt/s · ${(s.bytes / s.seconds / 1024).toFixed(1)} KB/s` : st?.running ? 'waiting for OSC' : '–';
+  $('senders').textContent = s?.senders.length ? s.senders.join(', ') : st?.running ? 'none yet' : '–';
+  $('viewers').textContent = s ? String(s.browsers) : '–';
+  if (st?.running) $('dot').className = 'dot ' + (s?.packets ? 'ok' : 'warn');
+}
+
+async function toggleBridge() {
+  if (busy) return;
+  busy = true; render();
+  try {
+    if (st.running) await api.request('bridge-stop');
+    else {
+      await set({ oscPort: Number($('oscPort').value), httpPort: Number($('httpPort').value) });
+      await api.request('bridge-start');
+    }
+  } finally { busy = false; render(); }
+}
+$('toggle').onclick = $('startBig').onclick = toggleBridge;
+for (const id of ['oscPort', 'httpPort']) {
+  $(id).onchange = () => set({ [id]: Number($(id).value) });
+  $(id).onkeydown = (e) => { if (e.key === 'Enter') { $(id).blur(); if (!st.running) toggleBridge(); } };
+}
+$('autostart').onchange = (e) => set({ autostart: e.target.checked });
+
+$('outToggle').onclick = () => api.request(st.output.open ? 'output-close' : 'output-open');
+$('display').onchange = (e) => set({ output: { display: Number(e.target.value) } });
+$('size').onchange = (e) => set({ output: { size: e.target.value } });
+$('res').onchange = (e) => set({ output: { res: e.target.value } });
+$('fullscreen').onchange = (e) => api.request('output-fullscreen', e.target.checked);
+$('onTop').onchange = (e) => set({ output: { onTop: e.target.checked } });
+$('autoOpen').onchange = (e) => set({ output: { autoOpen: e.target.checked } });
+
+$('angle').onchange = (e) => set({ angle: e.target.value });
+$('relaunch').onclick = () => api.request('relaunch');
+$('reloadPanels').onclick = () => api.request('reload-panels');
+$('devtools').onclick = () => api.request('devtools');
+$('copyLog').onclick = () => api.request('copy', $('log').textContent);
+
+function addLog(lines) {
+  const $log = $('log'), stick = $log.scrollTop + $log.clientHeight >= $log.scrollHeight - 4;
+  $log.textContent += lines.map((l) => l + '\n').join('');
+  if ($log.textContent.length > 60000) $log.textContent = $log.textContent.slice(-40000);
+  if (stick) $log.scrollTop = $log.scrollHeight;
+}
+
+api.on('state', (s) => { st = { ...s, stats: s.stats ?? null }; render(); });
+api.on('stats', (s) => { if (st) { st.stats = s; renderStats(); } });
+// Lines logged before the first answer are in that answer's backlog.
+let started = false;
+api.on('log', (line) => { if (started) addLog([line]); });
+api.request('get-state').then((s) => { st = s; addLog(s.log); started = true; render(); });
+
+// Tell the main process where the page goes.
+const $main = document.querySelector('main');
+const layout = () => { const r = $main.getBoundingClientRect(); api.request('layout', { x: r.x, y: r.y, width: r.width, height: r.height }); };
+new ResizeObserver(layout).observe($main);
+addEventListener('resize', layout);
+layout();
