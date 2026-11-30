@@ -8,12 +8,12 @@
 //       routing: { smooth, route: { '<layer>.<Param>': { src, gain, manual } } } }
 //
 // which holds what can be changed here: the panel's overrides of the project's params. Save As
-// copies the .revuzz byte for byte, so layers this port doesn't draw yet (simulate layers) come
-// through untouched.
+// copies the .revuzz byte for byte, so layers this port doesn't draw yet (some simulate layers)
+// come through untouched.
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { SUPPORTED_KINDS } from '../public/revuzz/glsl.js';
+import { SUPPORTED_KINDS, headerFiles } from '../public/revuzz/glsl.js';
 import { IMAGE_EXT } from '../public/revuzz/project.js';
 
 export const FORMAT = 'revuzzjs.project';
@@ -104,7 +104,16 @@ export function readProject(file, { libraryDirs = [], builtin = () => false } = 
   const inProject = (f) => !path.relative(dir, f).startsWith('..') && !path.isAbsolute(path.relative(dir, f));
   for (const { ref, played } of refs.shaders) {
     const name = baseName(ref), f = resolve(ref);
-    if (f) { shaders[name] = fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, ''); if (inProject(f)) local.push(f); }
+    if (f) {
+      shaders[name] = fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, ''); if (inProject(f)) local.push(f);
+      // The files its header names (a simulate layer's compute rule): beside it, as ReVuzz looks, then anywhere.
+      for (const extra of headerFiles(shaders[name])) {
+        if (extra in shaders) continue;
+        const beside = path.join(path.dirname(f), extra), g = isFile(beside) ? beside : resolve(extra);
+        if (g) { shaders[extra] = fs.readFileSync(g, 'utf8').replace(/^\uFEFF/, ''); if (inProject(g)) local.push(g); }
+        else if (played) missing.push(extra);
+      }
+    }
     else if (played && !builtin(name)) missing.push(name);
   }
   for (const ref of refs.images) {

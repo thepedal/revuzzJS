@@ -6,9 +6,9 @@
 // (parseProject returns it as `project`).
 // Also used:      Layers[].Textures and Video (image and video inputs, by file name; see media.js)
 // Also used:      Layers[].TextValues (the words of a text param and the font picked; see text.js)
-// What's ignored:  projector and simulate layers.
+// Nothing a layer holds is ignored; a simulate layer whose substrate isn't ported is left out by the scene.
 
-import { SUPPORTED_KINDS } from './glsl.js';
+import { SUPPORTED_KINDS, headerFiles } from './glsl.js';
 
 // ReVuzz BlendMode codes, as composite.frag reads them from uBlend.
 export const BLEND = { normal: 0, add: 1, multiply: 2, screen: 3 };
@@ -113,7 +113,7 @@ export const IMPORT_STORE = 'revuzzjs.revuzz.import';
 //   { kind: 'other' }           anything else (a ReVuzzJS preset, or not for us)
 export function classifyImport(name, text) {
   const lower = String(name).toLowerCase();
-  if (lower.endsWith('.frag')) return { kind: 'shader' };
+  if (lower.endsWith('.frag') || lower.endsWith('.comp')) return { kind: 'shader' };
   if (MEDIA_EXT.test(lower)) return { kind: 'image' };
   if (lower.endsWith('.revuzzjs.json')) {
     return { kind: 'sidecar', hint: `${name} holds the routing the desktop app saved for a project. Open the project itself: ${name.slice(0, -'.revuzzjs.json'.length)}` };
@@ -147,13 +147,16 @@ export function shaderNames(text) {
 }
 
 // Merge picked shaders into an import, keeping only the ones its project uses, so that picking a whole
-// shaders folder doesn't fill the browser's storage. Returns the names that were added.
+// shaders folder doesn't fill the browser's storage: the layers' .frag files, and the files those name
+// in their headers (a simulate layer's compute rule). Returns the names that were added.
 export function addShaders(imp, frags) {
   const wanted = shaderNames(imp.text), added = [];
-  for (const [name, src] of Object.entries(frags)) {
-    if (!wanted.has(name)) continue;
-    imp.shaders[name] = src;
+  const take = (name) => {
+    if (!(name in frags) || added.includes(name)) return;
+    imp.shaders[name] = frags[name];
     added.push(name);
-  }
+  };
+  for (const name of Object.keys(frags)) if (wanted.has(name)) take(name);
+  for (const name of [...wanted]) for (const f of headerFiles(imp.shaders[name] ?? '')) take(f);
   return added;
 }

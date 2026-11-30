@@ -50,7 +50,7 @@ test('reads a .revuzz project and keeps forward layers', () => {
     Version: 1,
     Layers: [
       { Name: 'sky', Shader: 'sky.frag', Kind: 'Generator', Blend: 'Normal' },
-      { Name: 'room', Shader: 'flock.frag', Kind: 'Simulate' },
+      { Name: 'room', Shader: 'holo.frag', Kind: 'Hologram' },
       { Name: 'sky', Shader: 'trails.frag', Kind: 'Generator', Blend: 'Add', Feedback: true, ParamBases: { uDecay: 0.9 } },
       { Name: 'bad', Shader: 'pedal_pack_01/aux_producers/x.frag', Kind: 'Effect' },
     ],

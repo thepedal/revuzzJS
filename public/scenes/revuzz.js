@@ -11,6 +11,7 @@
 import { parseHeader, routableParams, missingUniforms, textParams, fontChoice } from '../revuzz/glsl.js';
 import { parseProject, readImport, isImage } from '../revuzz/project.js';
 import { createStack, fetchShader } from '../revuzz/stack.js';
+import { simSupport } from '../revuzz/sim.js';
 import { loadTexture, loadFontBytes, dataTexture } from '../revuzz/media.js';
 import { loadFont, bakeText, SYSTEM_FONT } from '../revuzz/text.js';
 import { SongClock } from '../revuzz/rigs.js';
@@ -61,6 +62,14 @@ async function load() {
     let header, missing;
     try { header = parseHeader(src); missing = missingUniforms(src, header); }
     catch { skipped.push({ name: l.name, reason: `${l.shader} has a broken @revuzz header` }); continue; }
+    // A simulate layer needs its compute rule, and a substrate this port has.
+    if (l.kind === 'simulate') {
+      const file = header.compute.split(/[\\/]/).pop();
+      const rule = file ? (imported?.shaders[file] ?? null) : null;
+      const why = simSupport(header, rule);
+      if (why) { if (file && rule === null) missingFiles.add(file); skipped.push({ name: l.name, reason: why }); continue; }
+      l.compute = rule;
+    }
     // Image and video inputs: the project names a file per slot; it has to be added like a shader
     // (the desktop app finds it on disk itself).
     l.images = {};

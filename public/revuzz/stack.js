@@ -18,9 +18,11 @@
 //   shadows   : before the master light draws, its shadow maps are brought up to date: the geometry
 //               layers drawn again from the key light (six faces of a cube) and from the sun or moon
 //
-// Not ported: compute sims (simulate layers).
+//   simulate  : before a simulate layer draws, its agents are stepped (sim.js) and the field they
+//               leave is handed to its shader as uField; then it composites like a generator
 import * as THREE from 'three';
 import { parseHeader, toWebGL2, VERTEX } from './glsl.js';
+import { createSim } from './sim.js';
 import { cameraBasis, cameraFromRig, fallbackCamera, lightPosition, fallbackLight, skyFromRig, noSky,
   shadowSettings, cubeFaceEye, sunShadowEye, SHADOW_OFF, SHADOW_LIVE, FACES_PER_LIVE_FRAME,
   projectorSettings, projectorFromRig, projectorFrameAspect, projectorDepthSize, isDisplayPost,
@@ -152,7 +154,7 @@ export function createStack(renderer, layers, sources) {
     const header = parseHeader(src);
     // Header params are this layer's own; a param named like a shared uniform (the light layer's
     // uSunsetWarmth) wins, as it does in ReVuzz.
-    const uniforms = { ...shared, ...wrap({ uPrevious: null, uFeedback: null, uAux: null, uHasAux: 0, uSceneNormal: null }) };
+    const uniforms = { ...shared, ...wrap({ uPrevious: null, uFeedback: null, uAux: null, uHasAux: 0, uSceneNormal: null, uField: null }) };
     for (const p of header.params) {
       if (p.type === 'color') {
         const c = l.colors[p.name] ?? p.default ?? [1, 1, 1];
@@ -198,13 +200,19 @@ export function createStack(renderer, layers, sources) {
       blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
       blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor }, l.name);
     return {
-      ...l, header, feedback, aux, uniforms, mat, lightMat, depth: null,
+      ...l, header, feedback, aux, uniforms, mat, lightMat, depth: null, sim: null,
       consumesAux: !aux && (l.kind === 'effect' || l.kind === 'geometry') && /\buAux\b/.test(src),
       readsScene: l.kind === 'geometry' && /\buSceneNormal\b/.test(src),
       hist: feedback && mat ? [target(w, h), target(w, h)] : null,
     };
   });
   let prevFrame = null;                   // the picture before display post, for a projector that throws it back
+  // Simulate layers: build each one's agents and field. One that can't be built is left out.
+  for (const l of live) {
+    if (l.kind !== 'simulate') continue;
+    try { l.sim = createSim({ THREE, renderer, vertex: VERTEX }, l.header, l.compute, l.name); }
+    catch (e) { problems.push(`${l.name}: the simulation couldn't be set up (${e.message})`); failed.add(l.name); }
+  }
   const targets = () => [...acc, scratch, ...(gbuffer ? [gbuffer] : []), ...(snapshot ? [snapshot] : []), ...(prevFrame ? [prevFrame] : []),
     ...live.flatMap((l) => [...(l.hist ?? []), ...(l.aux ? [l.aux] : [])])];
 
@@ -632,6 +640,11 @@ export function createStack(renderer, layers, sources) {
             const err = drainErrors(`${l.name} shadow maps`); if (err) report.push(err);
           }
         }
+        if (l.sim) {
+          l.sim.step({ time, v: reader(l) });
+          u.uField.value = l.sim.field;
+          if (probing) { report.push(`${l.name}: ${l.sim.info}; its field: ${desc(measure(l.sim.field))}`); const err = drainErrors(`${l.name} simulation`); if (err) report.push(err); }
+        }
         let content = scratch;
         if (l.hist) { u.uFeedback.value = l.hist[0].texture; content = l.hist[1]; }
         draw(l.mat, content);
@@ -675,7 +688,7 @@ export function createStack(renderer, layers, sources) {
     dispose() {
       for (const t of targets()) t.dispose();
       releaseShadows();
-      for (const l of live) { l.mat?.dispose(); l.lightMat?.dispose(); releaseDepth(l); }
+      for (const l of live) { l.mat?.dispose(); l.lightMat?.dispose(); releaseDepth(l); l.sim?.dispose(); }
       composite.dispose(); present.dispose(); copy.dispose(); probeMat.dispose(); debugMat.dispose();
       probeRT.dispose(); quad.geometry.dispose();
       renderer.debug.onShaderError = prevOnError;

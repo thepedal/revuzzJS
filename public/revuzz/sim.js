@@ -1,0 +1,257 @@
+// Simulate layers: ReVuzz's GPU agent simulations (Render/SimField.cs, ParticleField.cs and the
+// "compute" shader a simulate layer's header names), in WebGL2.
+//
+// ReVuzz keeps the agents in a shader storage buffer and advances them with a compute shader. WebGL2
+// has neither, so here the agents live in float textures (one texel an agent, one texture for each
+// vec4 of its state) and the compute rule is rewritten into a fragment shader that draws the next
+// state: translateCompute() below. The rule's own code is kept as written; only its plumbing changes:
+//
+//   layout(std430, binding = 0) buffer X { vec4 s[]; };   ->  the agent textures
+//   s[expr]                                                ->  a read of the previous state
+//   s[expr] = value;                                       ->  this agent's next state
+//   gl_GlobalInvocationID.x                                ->  this texel's agent number
+//
+// That fits a rule that writes only its own agent, which is how ReVuzz's rules are written. A rule
+// reads the state from before this frame's step, where a compute shader can see other agents half
+// updated. The deposit and fade passes are ReVuzz's, with the buffer fetch swapped for a texture fetch.
+//
+// translateCompute and simSupport touch no DOM or three.js, so they can be unit tested in Node.
+
+// The substrates ported so far, by the header's "sim" key ('' is the default, physarum's field), with
+// the vec4s of state per agent and the defaults ReVuzz's substrate uses for a param the layer lacks.
+export const SUBSTRATES = {
+  field: { stride: 1, defaults: { uDeposit: 1, uDecay: 0.9, uSenseAngle: 0.4, uSenseDist: 9, uTurn: 0.4, uSpeed: 1 } },
+  particles: { stride: 2, defaults: { uSpeed: 1, uGravity: 0.05, uDrag: 0.01, uSwirl: 0, uSwirlScale: 0.03, uEmit: 1, uLife: 110,
+    uEmitSpeed: 3.2, uSpread: 0.45, uEmitX: 0.5, uEmitY: 0.12, uEmitDir: 1.5708, uDeposit: 1, uDecay: 0.9, uPointSize: 3 } },
+};
+export const DEFAULT_AGENTS = 262144, DEFAULT_GRID = 512;      // Layer.DefaultAgents / DefaultGrid
+
+const substrateOf = (header) => SUBSTRATES[String(header.sim || 'field').toLowerCase()] ?? null;
+
+// Can this simulate layer be played? Returns null if so, else why not.
+export function simSupport(header, computeSrc) {
+  if (!header.compute) return 'its header names no "compute" shader';
+  if (!substrateOf(header)) return `"${header.sim}" simulations aren't in the browser port yet`;
+  if (computeSrc == null) return `${header.compute} hasn't been added`;
+  try { translateCompute(computeSrc, { stride: substrateOf(header).stride, width: 2 }); } catch (e) { return `${header.compute}: ${e.message}`; }
+  return null;
+}
+
+const BUFFER = /layout\s*\(\s*std430\s*,\s*binding\s*=\s*(\d+)\s*\)\s*buffer\s+\w+\s*\{\s*(\w+)\s+(\w+)\s*\[\s*\]\s*;\s*\}\s*;/g;
+
+// The uniforms a shader declares: [{ type, name }].
+export function uniformsOf(src) {
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  const out = [];
+  for (const m of code.matchAll(/\buniform\s+(\w+)\s+([^;]+);/g)) {
+    for (const part of m[2].split(',')) { const name = part.trim().split(/[\s[]/)[0]; if (name) out.push({ type: m[1], name }); }
+  }
+  return out;
+}
+
+// A compute update rule -> the body of a GLSL ES 3.00 fragment shader that draws every agent's next
+// state. stride: vec4s per agent. width: the agent textures' width in texels. Throws if the rule uses
+// something this translation doesn't cover.
+export function translateCompute(src, { stride, width }) {
+  let code = src.replace(/^\s*#version[^\n]*\n/, '');
+  const buffers = [...code.matchAll(BUFFER)];
+  const agents = buffers.find((b) => b[1] === '0');
+  if (!agents || agents[2] !== 'vec4') throw new Error('no vec4 agent buffer at binding 0');
+  if (buffers.length > 1) throw new Error('it uses more than the agent buffer (neighbour bins), which is not ported yet');
+  if (/\b(imageStore|imageLoad|atomic\w+|sampler3D)\b/.test(code.replace(/\/\/.*$/gm, ''))) throw new Error('it uses images, atomics or a 3D texture, which are not ported yet');
+  const name = agents[3];
+  code = code.replace(BUFFER, '')
+    .replace(/layout\s*\(\s*local_size_x[^)]*\)\s*in\s*;/, '')
+    .replace(/layout\s*\(\s*binding\s*=\s*\d+\s*\)\s*/g, '')
+    // Writes first (an assignment, not ==), then every other use is a read.
+    .replace(new RegExp(`\\b${name}\\s*\\[([^\\]]*)\\]\\s*=(?!=)\\s*([^;]*);`, 'g'), '_wr(uint($1), $2);')
+    .replace(new RegExp(`\\b${name}\\s*\\[([^\\]]*)\\]`, 'g'), '_rd(uint($1))')
+    .replace(/\bgl_GlobalInvocationID\.x\b/g, '_gid')
+    .replace(/\bvoid\s+main\s*\(\s*(void)?\s*\)/, 'void _rule()');
+  if (/\bgl_(GlobalInvocationID|LocalInvocationID|WorkGroupID|NumWorkGroups)\b/.test(code)) throw new Error('it uses a compute built-in other than gl_GlobalInvocationID.x');
+  const ks = [...Array(stride).keys()];
+  const head = [
+    'precision highp float;', 'precision highp int;', 'precision highp sampler2D;',
+    '#define REVUZZ_WEBGL2 1',
+    ...ks.map((k) => `uniform sampler2D _uAgent${k};`),
+    ...ks.map((k) => `layout(location = ${k}) out vec4 _out${k};`),
+    'uniform uint _uAgentCount;',
+    'uint _gid;',
+    `vec4 _rd(uint idx){ uint a = idx / ${stride}u; uint k = idx - a * ${stride}u; ivec2 tc = ivec2(int(a % ${width}u), int(a / ${width}u));`,
+    ...ks.slice(1).map((k) => `  if (k == ${k}u) return texelFetch(_uAgent${k}, tc, 0);`),
+    '  return texelFetch(_uAgent0, tc, 0); }',
+    `void _wr(uint idx, vec4 v){ uint k = idx % ${stride}u;`,
+    ...ks.map((k) => `  if (k == ${k}u) _out${k} = v;`),
+    '}',
+  ].join('\n');
+  const tail = [
+    'void main(){',
+    `  _gid = uint(gl_FragCoord.y) * ${width}u + uint(gl_FragCoord.x);`,
+    ...ks.map((k) => `  _out${k} = _rd(_gid * ${stride}u + ${k}u);`),      // an agent the rule leaves alone keeps its state
+    '  if (_gid < _uAgentCount) _rule();',
+    '}',
+  ].join('\n');
+  return `${head}\n${code}\n${tail}\n`;
+}
+
+// ---- in the page --------------------------------------------------------------------------------
+
+const QUAD_VERT = `in vec3 position;
+void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+const ES = 'precision highp float;\nprecision highp int;\nprecision highp sampler2D;\n';
+
+// The engine's own passes (SimField.cs / ParticleField.cs), with the agent fetch from a texture.
+const fetchAgent = (k, width) => `texelFetch(uAgent${k}, ivec2(gl_VertexID % ${width}, gl_VertexID / ${width}), 0)`;
+const PASSES = {
+  field: (width) => ({
+    // 3x3 box blur of the trail, wrapped as a torus, times the decay.
+    fade: `${ES}in vec2 vUv; out vec4 frag; uniform sampler2D uTrail; uniform vec2 uGrid; uniform float uDecay;
+void main(){
+  vec2 texel = 1.0 / uGrid; float sum = 0.0;
+  for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) sum += texture(uTrail, fract(vUv + vec2(dx, dy) * texel)).r;
+  frag = vec4((sum / 9.0) * uDecay, 0.0, 0.0, 1.0);
+}`,
+    depositVert: `${ES}uniform sampler2D uAgent0; uniform vec2 uGrid;
+void main(){
+  vec2 pos = ${fetchAgent(0, width)}.xy;
+  gl_Position = vec4((pos / uGrid) * 2.0 - 1.0, 0.0, 1.0);
+  gl_PointSize = 1.0;
+}`,
+    depositFrag: `${ES}out vec4 frag; uniform float uDeposit;
+void main(){ frag = vec4(uDeposit, 0.0, 0.0, 0.0); }`,
+  }),
+  particles: (width) => ({
+    fade: `${ES}in vec2 vUv; out vec4 frag; uniform sampler2D uTrail; uniform float uDecay;
+void main(){ frag = texture(uTrail, vUv) * uDecay; }`,
+    depositVert: `${ES}uniform sampler2D uAgent0; uniform sampler2D uAgent1; uniform vec2 uGrid; uniform float uPointSize;
+out float vHeat;
+void main(){
+  vec4 s0 = ${fetchAgent(0, width)};
+  vec4 s1 = ${fetchAgent(1, width)};
+  float age = s1.x, life = max(s1.y, 1.0);
+  float heat = clamp(1.0 - age / life, 0.0, 1.0);
+  vHeat = heat;
+  gl_Position = vec4((s0.xy / uGrid) * 2.0 - 1.0, 0.0, 1.0);
+  gl_PointSize = mix(1.0, uPointSize, heat);
+}`,
+    depositFrag: `${ES}in float vHeat; out vec4 frag; uniform float uDeposit;
+void main(){
+  vec2 d = gl_PointCoord * 2.0 - 1.0;
+  float r2 = dot(d, d);
+  if (r2 > 1.0) discard;
+  float bright = uDeposit * vHeat * (1.0 - r2);
+  frag = vec4(bright, bright * vHeat, 0.0, 0.0);
+}`,
+  }),
+};
+
+// Each agent's starting state, as SimField.Seed / ParticleField.Seed lay it out: [Float32Array per vec4].
+function seed(kind, count, width, height, grid, random) {
+  const data = [...Array(SUBSTRATES[kind].stride)].map(() => new Float32Array(width * height * 4));
+  for (let i = 0; i < count; i++) {
+    const o = i * 4;
+    data[0][o] = random() * grid; data[0][o + 1] = random() * grid;
+    if (kind === 'field') data[0][o + 2] = random() * Math.PI * 2;             // heading
+    else { data[1][o] = 1e9; data[1][o + 1] = 1; data[1][o + 2] = random(); }   // age (starts dead), life, seed
+  }
+  return data;
+}
+
+// env: { THREE, renderer, vertex } from the stack. header: the display shader's. computeSrc: the rule.
+// Returns { field (the texture the display shader reads as uField), step({ time, v }), dispose(), info }.
+export function createSim(env, header, computeSrc, tag = 'sim', random = Math.random) {
+  const { THREE, renderer } = env;
+  const kind = String(header.sim || 'field').toLowerCase(), sub = SUBSTRATES[kind];
+  const count = Math.max(1, header.agents > 0 ? header.agents : DEFAULT_AGENTS);
+  const grid = Math.max(16, header.grid > 0 ? header.grid : DEFAULT_GRID);
+  const width = Math.min(2048, 2 ** Math.ceil(Math.log2(Math.sqrt(count)))), height = Math.ceil(count / width);
+  const ks = [...Array(sub.stride).keys()];
+
+  const scene = new THREE.Scene(), camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+  quad.frustumCulled = false;
+  // Points with no data of their own: the vertex shader finds each agent by gl_VertexID.
+  const cloud = new THREE.BufferGeometry();
+  cloud.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count), 1));
+  cloud.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1);       // nothing to measure: three only wants one to exist
+  const points = new THREE.Points(cloud);
+  points.frustumCulled = false;
+  scene.add(quad, points);
+  const mat = (vertexShader, fragmentShader, uniforms, opts = {}) => new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3, vertexShader, fragmentShader: `${fragmentShader}\n// revuzz-layer: ${tag}\n`, uniforms,
+    depthTest: false, depthWrite: false, blending: THREE.NoBlending, ...opts });
+  const run = (object, material, rt) => {
+    quad.visible = object === quad; points.visible = object === points;
+    object.material = material;
+    renderer.setRenderTarget(rt);
+    renderer.render(scene, camera);
+  };
+
+  const agentTarget = () => new THREE.WebGLRenderTarget(width, height, { count: sub.stride, type: THREE.FloatType, format: THREE.RGBAFormat,
+    depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+  const trailTarget = () => new THREE.WebGLRenderTarget(grid, grid, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false,
+    minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping });
+  let agents = [agentTarget(), agentTarget()], trail = [trailTarget(), trailTarget()];
+  for (const t of trail) { renderer.setRenderTarget(t); renderer.setClearColor(0x000000, 1); renderer.clear(true, false, false); }
+
+  // Seed: upload the starting state and draw it into the first agent target.
+  const seeds = seed(kind, count, width, height, grid, random).map((d) => {
+    const t = new THREE.DataTexture(d, width, height, THREE.RGBAFormat, THREE.FloatType);
+    t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true;
+    return t;
+  });
+  const seedMat = mat(QUAD_VERT, `${ES}${ks.map((k) => `uniform sampler2D uSeed${k}; layout(location = ${k}) out vec4 o${k};`).join('\n')}
+void main(){ ivec2 tc = ivec2(gl_FragCoord.xy); ${ks.map((k) => `o${k} = texelFetch(uSeed${k}, tc, 0);`).join(' ')} }`,
+    Object.fromEntries(ks.map((k) => [`uSeed${k}`, { value: seeds[k] }])));
+  run(quad, seedMat, agents[0]);
+  seedMat.dispose(); for (const t of seeds) t.dispose();
+
+  // The rule. Its float uniforms are the layer's params (or the substrate's default for one the
+  // layer doesn't declare); the rest are set here each step.
+  const declared = uniformsOf(computeSrc);
+  const uRule = { _uAgentCount: { value: count }, uGrid: { value: new THREE.Vector2(grid, grid) }, uCount: { value: count },
+    uTrail: { value: null }, uTime: { value: 0 } };
+  for (const k of ks) uRule[`_uAgent${k}`] = { value: null };
+  const knobs = declared.filter((u) => u.type === 'float' && !(u.name in uRule));
+  for (const u of knobs) uRule[u.name] = { value: sub.defaults[u.name] ?? 0 };
+  const update = mat(QUAD_VERT, translateCompute(computeSrc, { stride: sub.stride, width }), uRule);
+
+  const passes = PASSES[kind](width);
+  const uFade = { uTrail: { value: null }, uGrid: uRule.uGrid, uDecay: { value: 0.9 } };
+  const fade = mat(env.vertex, passes.fade, uFade);
+  const uDeposit = { uGrid: uRule.uGrid, uDeposit: { value: 1 }, uPointSize: { value: 3 } };
+  for (const k of ks) uDeposit[`uAgent${k}`] = { value: null };
+  const deposit = mat(passes.depositVert, passes.depositFrag, uDeposit, { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
+    blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor });
+
+  return {
+    info: `${kind === 'field' ? 'field' : kind} simulation, ${count} agents on a ${grid}×${grid} field`,
+    get field() { return trail[0].texture; },
+    // v(name, fallback): the layer's live param. time: wall-clock seconds.
+    step({ time, v }) {
+      const val = (name) => v(name, sub.defaults[name] ?? 0);
+      // 1. the rule: every agent's next state, from the current trail
+      for (const u of knobs) uRule[u.name].value = val(u.name);
+      uRule.uTime.value = time;
+      uRule.uTrail.value = trail[0].texture;
+      for (const k of ks) uRule[`_uAgent${k}`].value = agents[0].textures[k];
+      run(quad, update, agents[1]);
+      agents = [agents[1], agents[0]];
+      // 2. fade (and for the field, diffuse) the trail into the other buffer
+      uFade.uTrail.value = trail[0].texture; uFade.uDecay.value = val('uDecay');
+      run(quad, fade, trail[1]);
+      // 3. deposit: every agent adds to it as a point
+      uDeposit.uDeposit.value = val('uDeposit'); uDeposit.uPointSize.value = val('uPointSize');
+      for (const k of ks) uDeposit[`uAgent${k}`].value = agents[0].textures[k];
+      const keep = renderer.autoClear;
+      renderer.autoClear = false;
+      run(points, deposit, trail[1]);
+      renderer.autoClear = keep;
+      trail = [trail[1], trail[0]];
+    },
+    dispose() {
+      for (const t of [...agents, ...trail]) t.dispose();
+      update.dispose(); fade.dispose(); deposit.dispose(); cloud.dispose(); quad.geometry.dispose();
+    },
+  };
+}

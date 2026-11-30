@@ -113,7 +113,7 @@ gain on any of the project's params, and the smoothing switch. So **Save never w
 file.** It writes only the `.revuzzjs.json` file beside it, which ReVuzz ignores, and the routing comes
 back when the project is opened again. **Save As** copies the `.revuzz` byte for byte, with ReVuzz's
 `.nodes.json` layout file and, into another folder, the project's own shaders, images and videos. Either way
-the part of a project this port doesn't play yet (simulate layers) stay exactly as ReVuzz wrote them. Routing saved for a param that
+the parts of a project this port doesn't play yet (some simulate layers) stay exactly as ReVuzz wrote them. Routing saved for a param that
 isn't on screen today, because its shader is missing, is kept too.
 
 A `*` beside the name means the routing has changes that aren't saved. Opening or closing a project
@@ -317,7 +317,18 @@ have no counterpart here; a Snapshot saved by ReVuzz is an image file and plays 
 Writing a projection needs the `OES_draw_buffers_indexed` WebGL extension, which desktop Chromium has;
 "why?" in the panel says so if a browser lacks it.
 
-Not yet supported: simulate layers.
+**Simulate layers** run ReVuzz's agent simulations. ReVuzz keeps the agents in a storage buffer and
+steps them with the compute shader the layer's header names; WebGL has no compute shaders, so
+`public/revuzz/sim.js` keeps the agents in float textures and rewrites the compute rule into a fragment
+shader that draws each agent's next state. The rule's own code runs as written (your `.comp` file is
+read from disk beside its `.frag`, or added with "add files…"); only the buffer access is swapped. Two
+of ReVuzz's substrates are ported: the trail field (`physarum.frag`) and `"sim": "particles"`
+(`particles.frag`). A rule sees the other agents as they were before the step, and agents are seeded
+at random as in ReVuzz, so a run never matches ReVuzz agent for agent, only in behaviour.
+
+Not yet supported: the other simulate substrates (`pointcloud`, `scenecollide`, `flock`, `fluid`), which
+need the scene's depth, neighbour bins or a 3D distance volume. Such a layer is left out and the panel
+says why.
 
 Starting a project:
 

@@ -320,8 +320,8 @@ async function importFiles(files, { assetsOnly = false } = {}) {
   for (const f of files) {
     if (FONT_EXT.test(f.name)) { fonts.push(f); continue; }
     if (MEDIA_EXT.test(f.name)) { images.push(f); continue; }
-    if (!/\.(json|revuzz|frag)$/i.test(f.name)) continue;     // a picked folder holds fonts, notes
-    if (assetsOnly && !/\.frag$/i.test(f.name)) continue;      // "add files / folder": never swap the project
+    if (!/\.(json|revuzz|frag|comp)$/i.test(f.name)) continue;     // a picked folder holds fonts, notes
+    if (assetsOnly && !/\.(frag|comp)$/i.test(f.name)) continue;      // "add files / folder": never swap the project
     const text = await f.text();
     const c = classifyImport(f.name, text);
     if (c.kind === 'shader') { frags[f.name] = text; continue; }

@@ -46,7 +46,7 @@ test('a project is read with the shaders and images it names', () => {
   assert.equal(p.shaders['mine.frag'], 'void main(){}');
   assert.equal(path.basename(p.images['studio.hdr']).toLowerCase(), 'studio.hdr');  // found whatever its case (Windows keeps the project's spelling)
   assert.equal(path.basename(p.videos['loop.mp4']), 'loop.mp4');     // a slot's file that isn't a still image is a video
-  assert.deepEqual(p.missing.sort(), ['gone.frag', 'gone.png']);     // not built-ins, nor layers the port can't play
+  assert.deepEqual(p.missing.sort(), ['gone.frag', 'gone.png', 'sim.frag']);   // not the built-ins
   assert.equal(p.local.length, 3);                                   // the library shader is not the project's own
   assert.equal(p.routing, null);
 });
