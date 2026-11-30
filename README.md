@@ -321,13 +321,15 @@ Writing a projection needs the `OES_draw_buffers_indexed` WebGL extension, which
 steps them with the compute shader the layer's header names; WebGL has no compute shaders, so
 `public/revuzz/sim.js` keeps the agents in float textures and rewrites the compute rule into a fragment
 shader that draws each agent's next state. The rule's own code runs as written (your `.comp` file is
-read from disk beside its `.frag`, or added with "add files…"); only the buffer access is swapped. Two
-of ReVuzz's substrates are ported: the trail field (`physarum.frag`) and `"sim": "particles"`
-(`particles.frag`). A rule sees the other agents as they were before the step, and agents are seeded
+read from disk beside its `.frag`, or added with "add files…"); only the buffer access is swapped. Three
+of ReVuzz's substrates are ported: the trail field (`physarum.frag`), `"sim": "particles"`
+(`particles.frag`) and `"sim": "pointcloud"` (`pointcloud3d.frag`, `scenesense.frag`), whose points live
+in the world and are drawn through the scene camera, and whose rule can read the geometry layers below
+it. A rule sees the other agents as they were before the step, and agents are seeded
 at random as in ReVuzz, so a run never matches ReVuzz agent for agent, only in behaviour.
 
-Not yet supported: the other simulate substrates (`pointcloud`, `scenecollide`, `flock`, `fluid`), which
-need the scene's depth, neighbour bins or a 3D distance volume. Such a layer is left out and the panel
+Not yet supported: the other simulate substrates (`scenecollide`, `flock`, `fluid`), which
+need neighbour bins or a 3D distance volume. Such a layer is left out and the panel
 says why.
 
 Starting a project:

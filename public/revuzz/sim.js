@@ -23,6 +23,9 @@ export const SUBSTRATES = {
   field: { stride: 1, defaults: { uDeposit: 1, uDecay: 0.9, uSenseAngle: 0.4, uSenseDist: 9, uTurn: 0.4, uSpeed: 1 } },
   particles: { stride: 2, defaults: { uSpeed: 1, uGravity: 0.05, uDrag: 0.01, uSwirl: 0, uSwirlScale: 0.03, uEmit: 1, uLife: 110,
     uEmitSpeed: 3.2, uSpread: 0.45, uEmitX: 0.5, uEmitY: 0.12, uEmitDir: 1.5708, uDeposit: 1, uDecay: 0.9, uPointSize: 3 } },
+  // PointCloudField.cs: an agent is a point in the world (pos.xyz, attr), and the deposit draws it
+  // through the scene camera. The rule's own knobs are whatever float params the layer declares.
+  pointcloud: { stride: 1, camera: true, defaults: { uDeposit: 0.12, uDecay: 0.6, uPointSize: 6, uSizeByDepth: 1 } },
 };
 export const DEFAULT_AGENTS = 262144, DEFAULT_GRID = 512;      // Layer.DefaultAgents / DefaultGrid
 
@@ -100,7 +103,7 @@ const QUAD_VERT = `in vec3 position;
 void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 const ES = 'precision highp float;\nprecision highp int;\nprecision highp sampler2D;\n';
 
-// The engine's own passes (SimField.cs / ParticleField.cs), with the agent fetch from a texture.
+// The engine's own passes (SimField.cs / ParticleField.cs / PointCloudField.cs), with the agent fetch from a texture.
 const fetchAgent = (k, width) => `texelFetch(uAgent${k}, ivec2(gl_VertexID % ${width}, gl_VertexID / ${width}), 0)`;
 const PASSES = {
   field: (width) => ({
@@ -143,13 +146,50 @@ void main(){
   frag = vec4(bright, bright * vHeat, 0.0, 0.0);
 }`,
   }),
+  pointcloud: (width) => ({
+    fade: `${ES}in vec2 vUv; out vec4 frag; uniform sampler2D uTrail; uniform float uDecay;
+void main(){ frag = texture(uTrail, vUv) * uDecay; }`,
+    // The point's world position through the scene camera, with the frame's aspect folded in so the
+    // square field holds the whole picture. A hidden point (.w < 0) or one behind the camera is clipped.
+    depositVert: `${ES}uniform sampler2D uAgent0;
+uniform vec3 uCamPos, uCamRight, uCamUp, uCamForward;
+uniform float uCamFov, uAspect, uPointSize, uSizeByDepth;
+out float vDepth;
+void main(){
+  vec4 a = ${fetchAgent(0, width)};
+  if (a.w < 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 1.0; vDepth = 0.0; return; }
+  vec3 rel = a.xyz - uCamPos;
+  float zc = dot(rel, uCamForward);
+  if (zc <= 1e-3) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 1.0; vDepth = 0.0; return; }
+  float focal = 1.0 / tan(0.5 * uCamFov);
+  float ndcx = (dot(rel, uCamRight) / zc) * focal / max(uAspect, 0.05);
+  float ndcy = (dot(rel, uCamUp) / zc) * focal;
+  gl_Position = vec4(ndcx, ndcy, 0.0, 1.0);
+  vDepth = clamp(1.0 / zc, 0.0, 1.0);
+  gl_PointSize = mix(1.0, uPointSize, mix(1.0, vDepth, clamp(uSizeByDepth, 0.0, 1.0)));
+}`,
+    depositFrag: `${ES}in float vDepth; out vec4 frag; uniform float uDeposit;
+void main(){
+  vec2 d = gl_PointCoord * 2.0 - 1.0;
+  float r2 = dot(d, d);
+  if (r2 > 1.0) discard;
+  float b = uDeposit * (1.0 - r2);
+  frag = vec4(b, b * vDepth, 0.0, 0.0);
+}`,
+  }),
 };
 
-// Each agent's starting state, as SimField.Seed / ParticleField.Seed lay it out: [Float32Array per vec4].
+// Each agent's starting state, as each substrate's Seed lays it out: [Float32Array per vec4].
 function seed(kind, count, width, height, grid, random) {
   const data = [...Array(SUBSTRATES[kind].stride)].map(() => new Float32Array(width * height * 4));
   for (let i = 0; i < count; i++) {
     const o = i * 4;
+    if (kind === 'pointcloud') {                                              // in the unit ball, with a random attribute
+      let x, y, z;
+      do { x = random() * 2 - 1; y = random() * 2 - 1; z = random() * 2 - 1; } while (x * x + y * y + z * z > 1);
+      data[0].set([x, y, z, random()], o);
+      continue;
+    }
     data[0][o] = random() * grid; data[0][o + 1] = random() * grid;
     if (kind === 'field') data[0][o + 2] = random() * Math.PI * 2;             // heading
     else { data[1][o] = 1e9; data[1][o + 1] = 1; data[1][o + 2] = random(); }   // age (starts dead), life, seed
@@ -211,6 +251,10 @@ void main(){ ivec2 tc = ivec2(gl_FragCoord.xy); ${ks.map((k) => `o${k} = texelFe
   const declared = uniformsOf(computeSrc);
   const uRule = { _uAgentCount: { value: count }, uGrid: { value: new THREE.Vector2(grid, grid) }, uCount: { value: count },
     uTrail: { value: null }, uTime: { value: 0 } };
+  // The scene camera, shared with the deposit; a rule may also read the geometry's normals.
+  const uCam = { uCamPos: { value: new THREE.Vector3() }, uCamRight: { value: new THREE.Vector3(1, 0, 0) }, uCamUp: { value: new THREE.Vector3(0, 1, 0) },
+    uCamForward: { value: new THREE.Vector3(0, 0, 1) }, uCamFov: { value: 1 }, uAspect: { value: 1 } };
+  if (sub.camera) Object.assign(uRule, uCam, { uSceneNormal: { value: null }, uHasScene: { value: 0 } });
   for (const k of ks) uRule[`_uAgent${k}`] = { value: null };
   const knobs = declared.filter((u) => u.type === 'float' && !(u.name in uRule));
   for (const u of knobs) uRule[u.name] = { value: sub.defaults[u.name] ?? 0 };
@@ -219,17 +263,25 @@ void main(){ ivec2 tc = ivec2(gl_FragCoord.xy); ${ks.map((k) => `o${k} = texelFe
   const passes = PASSES[kind](width);
   const uFade = { uTrail: { value: null }, uGrid: uRule.uGrid, uDecay: { value: 0.9 } };
   const fade = mat(env.vertex, passes.fade, uFade);
-  const uDeposit = { uGrid: uRule.uGrid, uDeposit: { value: 1 }, uPointSize: { value: 3 } };
+  const uDeposit = { uGrid: uRule.uGrid, uDeposit: { value: 1 }, uPointSize: { value: 3 }, uSizeByDepth: { value: 1 }, ...uCam };
   for (const k of ks) uDeposit[`uAgent${k}`] = { value: null };
   const deposit = mat(passes.depositVert, passes.depositFrag, uDeposit, { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
     blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor });
 
   return {
-    info: `${kind === 'field' ? 'field' : kind} simulation, ${count} agents on a ${grid}×${grid} field`,
+    info: `${kind} simulation, ${count} agents on a ${grid}×${grid} field`,
     get field() { return trail[0].texture; },
-    // v(name, fallback): the layer's live param. time: wall-clock seconds.
-    step({ time, v }) {
+    // v(name, fallback): the layer's live param. time: wall-clock seconds. For a camera substrate,
+    // cam: the scene camera's basis ({ position, right, up, forward, fov }), aspect: the frame's, and
+    // sceneNormal: the geometry's normal+distance texture so far this frame (null if none).
+    step({ time, v, cam, aspect = 1, sceneNormal = null }) {
       const val = (name) => v(name, sub.defaults[name] ?? 0);
+      if (sub.camera && cam) {
+        uCam.uCamPos.value.fromArray(cam.position); uCam.uCamRight.value.fromArray(cam.right);
+        uCam.uCamUp.value.fromArray(cam.up); uCam.uCamForward.value.fromArray(cam.forward);
+        uCam.uCamFov.value = cam.fov; uCam.uAspect.value = aspect;
+        uRule.uSceneNormal.value = sceneNormal; uRule.uHasScene.value = sceneNormal ? 1 : 0;
+      }
       // 1. the rule: every agent's next state, from the current trail
       for (const u of knobs) uRule[u.name].value = val(u.name);
       uRule.uTime.value = time;
@@ -241,7 +293,7 @@ void main(){ ivec2 tc = ivec2(gl_FragCoord.xy); ${ks.map((k) => `o${k} = texelFe
       uFade.uTrail.value = trail[0].texture; uFade.uDecay.value = val('uDecay');
       run(quad, fade, trail[1]);
       // 3. deposit: every agent adds to it as a point
-      uDeposit.uDeposit.value = val('uDeposit'); uDeposit.uPointSize.value = val('uPointSize');
+      uDeposit.uDeposit.value = val('uDeposit'); uDeposit.uPointSize.value = val('uPointSize'); uDeposit.uSizeByDepth.value = val('uSizeByDepth');
       for (const k of ks) uDeposit[`uAgent${k}`].value = agents[0].textures[k];
       const keep = renderer.autoClear;
       renderer.autoClear = false;

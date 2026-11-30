@@ -53,7 +53,9 @@ test('a rule this port can\'t run says why', () => {
   assert.match(simSupport(parseHeader(FRAG('"sim": "flock",')), RULE), /"flock" simulations aren't in the browser port yet/);
   assert.match(simSupport(parseHeader(FRAG()), null), /rule\.comp hasn't been added/);
   assert.match(simSupport(parseHeader('/*@revuzz\n{ "kind": "simulate" }\n*/'), null), /no "compute"/);
-  assert.deepEqual(Object.keys(SUBSTRATES), ['field', 'particles']);
+  assert.equal(simSupport(parseHeader(FRAG('"sim": "pointcloud",')), RULE.replace('uniform float uTime;', 'uniform float uTime; uniform vec3 uCamPos; uniform sampler2D uSceneNormal; uniform int uHasScene;')), null);
+  assert.deepEqual(Object.keys(SUBSTRATES), ['field', 'particles', 'pointcloud']);
+  assert.equal(SUBSTRATES.pointcloud.stride, 1);
 });
 
 test('a simulate layer\'s compute rule travels with its shader', () => {

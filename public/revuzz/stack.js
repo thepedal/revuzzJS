@@ -641,7 +641,7 @@ export function createStack(renderer, layers, sources) {
           }
         }
         if (l.sim) {
-          l.sim.step({ time, v: reader(l) });
+          l.sim.step({ time, v: reader(l), cam, aspect: w / h, sceneNormal: gbuffer ? gbuffer.textures[1] : null });
           u.uField.value = l.sim.field;
           if (probing) { report.push(`${l.name}: ${l.sim.info}; its field: ${desc(measure(l.sim.field))}`); const err = drainErrors(`${l.name} simulation`); if (err) report.push(err); }
         }
