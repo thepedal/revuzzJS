@@ -17,11 +17,11 @@ const norm = (a, fallback) => { const l = Math.sqrt(len2(a)); return l > 1e-6 ? 
 // The fixed pose ReVuzz uses when a project has no camera layer.
 export const fallbackCamera = () => ({ position: [2.2, 1.7, 2.8], target: [0, 1.3, 0], fov: 60, roll: 0 });
 
-// cam: { position, target, fov (degrees), roll (degrees) } -> what shaders get as uCam*.
+// cam: { position, target, fov (degrees), roll (degrees), worldUp (optional) } -> what shaders get as uCam*.
 export function cameraBasis(cam) {
   const f = sub(cam.target, cam.position);
   const forward = len2(f) > 1e-12 ? norm(f, [0, 0, -1]) : [0, 0, -1];
-  const r = cross(forward, [0, 1, 0]);
+  const r = cross(forward, cam.worldUp ?? [0, 1, 0]);
   let right = len2(r) > 1e-12 ? norm(r, [1, 0, 0]) : [1, 0, 0];
   let up = cross(right, forward);
   const roll = (cam.roll || 0) * RAD;
@@ -142,4 +142,52 @@ export class SongClock {
     }
     this.lastPlaying = playing;
   }
+}
+
+// ---- shadow maps (ShadowMaps.cs, ShadowSettings.cs and LayerStack.UpdateShadowMaps) -------------
+
+export const SHADOW_OFF = 0, SHADOW_BAKED = 1, SHADOW_LIVE = 2;
+export const SUN_EYE_DISTANCE = 70;          // geometry shaders march to 100, so the eye leaves room past the focus
+export const FACES_PER_LIVE_FRAME = 2;
+
+// v(name, fallback) reads the master light layer's live param.
+export function shadowSettings(v) {
+  const res = clamp(Math.round(v('uShadowRes', 1)), 0, 2);
+  return {
+    mode: clamp(Math.round(v('uShadowMap', 0)), SHADOW_OFF, SHADOW_LIVE),
+    size: res === 0 ? 256 : res === 2 ? 1024 : 512,
+    sunRange: clamp(v('uSunShadowRange', 12), 1, 40),
+    sunEnabled: v('uSunEnable', 0) > 0.5,
+  };
+}
+
+// The six eyes of the key light's cube map, in GL's face order (+X, -X, +Y, -Y, +Z, -Z). With these
+// up vectors and a 90 degree view on a square target, a render's uv is the cube face's own (s, t).
+const FACES = [
+  [[1, 0, 0], [0, -1, 0]], [[-1, 0, 0], [0, -1, 0]],
+  [[0, 1, 0], [0, 0, 1]], [[0, -1, 0], [0, 0, -1]],
+  [[0, 0, 1], [0, -1, 0]], [[0, 0, -1], [0, -1, 0]],
+];
+export function cubeFaceEye(lightPos, face) {
+  const [f, u] = FACES[face];
+  return { position: lightPos, target: add(lightPos, f), worldUp: u, fov: 90, roll: 0 };
+}
+
+// Which body casts the sun map, and from where. sky: { sun, moon }. cameraTarget: where the scene
+// camera looks. Returns null when neither body is up, else { caster: 1 sun | 2 moon, eye, focus }:
+// a far perspective eye up the light's direction from a focus snapped to a grid, so the map holds
+// still while the camera makes small moves.
+export function sunShadowEye(sky, cameraTarget, range) {
+  if (len2(sky.sun) <= 0.25) return null;
+  const sun = norm(sky.sun, [0, 1, 0]), moon = len2(sky.moon) > 0.25 ? norm(sky.moon, [0, 0, 0]) : [0, 0, 0];
+  let caster = 0, dir;
+  if (sun[1] > 0.02) { caster = 1; dir = sun; } else if (moon[1] > 0.02) { caster = 2; dir = moon; }
+  if (!caster) return null;
+  const grid = Math.max(range * 0.25, 0.05);
+  const focus = cameraTarget.map((t) => Math.round(t / grid) * grid);
+  return {
+    caster, focus,
+    eye: { position: add(focus, scale(dir, SUN_EYE_DISTANCE)), target: focus, worldUp: Math.abs(dir[1]) > 0.99 ? [0, 0, 1] : [0, 1, 0],
+      fov: 2 * Math.atan(range / SUN_EYE_DISTANCE) / RAD, roll: 0 },
+  };
 }

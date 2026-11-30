@@ -113,7 +113,7 @@ gain on any of the project's params, and the smoothing switch. So **Save never w
 file.** It writes only the `.revuzzjs.json` file beside it, which ReVuzz ignores, and the routing comes
 back when the project is opened again. **Save As** copies the `.revuzz` byte for byte, with ReVuzz's
 `.nodes.json` layout file and, into another folder, the project's own shaders, images and videos. Either way
-the parts of a project this port doesn't play yet (shadow maps, projector and simulate layers) stay exactly as ReVuzz wrote them. Routing saved for a param that
+the parts of a project this port doesn't play yet (projector and simulate layers) stay exactly as ReVuzz wrote them. Routing saved for a param that
 isn't on screen today, because its shader is missing, is kept too.
 
 A `*` beside the name means the routing has changes that aren't saved. Opening or closing a project
@@ -300,8 +300,14 @@ the words are drawn in the system's sans-serif, and the panel says so; ReVuzz dr
 ReVuzz rasterises glyphs with stb_truetype and this port with the browser's canvas, on the same
 layout, so letter edges can differ by a fraction of a pixel.
 
-Not yet supported: shadow maps (the light pass uses its traced shadows), and projector and simulate
-layers.
+**Shadow maps** follow ReVuzz 2.14: with **Shadow map** on the light layer set to Baked or Live, the
+geometry layers are drawn again from the key light (six faces of a cube) and, with the sun on, from the
+sun or moon, and `lighting.frag` reads those maps, so things off screen and behind the camera cast
+shadows too. Baked draws the maps again when the light, the sun, the camera's look-at point or the set
+of geometry layers changes; Live draws them every frame (two cube faces a frame while the light is
+still). ReVuzz's Rebake button has no counterpart: after moving an object under Baked, press F5.
+
+Not yet supported: projector and simulate layers.
 
 Starting a project:
 

@@ -12,11 +12,14 @@
 // Targets are half-float like ReVuzz's RGBA16F, so shaders work in linear HDR and a tonemap layer
 // (tonemap_agx.frag / tonemap_aces.frag) at the top of the stack does the display encode, as in ReVuzz.
 //
-// Not ported: shadow maps (the light pass is told there are none and falls back to its traced
-// shadows), projectors and compute sims.
+//   shadows   : before the master light draws, its shadow maps are brought up to date: the geometry
+//               layers drawn again from the key light (six faces of a cube) and from the sun or moon
+//
+// Not ported: projectors and compute sims.
 import * as THREE from 'three';
 import { parseHeader, toWebGL2, VERTEX } from './glsl.js';
-import { cameraBasis, cameraFromRig, fallbackCamera, lightPosition, fallbackLight, skyFromRig, noSky } from './rigs.js';
+import { cameraBasis, cameraFromRig, fallbackCamera, lightPosition, fallbackLight, skyFromRig, noSky,
+  shadowSettings, cubeFaceEye, sunShadowEye, SHADOW_OFF, SHADOW_LIVE, FACES_PER_LIVE_FRAME } from './rigs.js';
 
 const BASE = new URL('./shaders/', import.meta.url);
 
@@ -130,11 +133,13 @@ export function createStack(renderer, layers, sources) {
     uSunsetWarmth: 1, uMoonPhase: 0.5,
     gAlbedo: gbuffer?.textures[0] ?? null, gNormal: gbuffer?.textures[1] ?? null, gMaterial: gbuffer?.textures[2] ?? null,
     uHasScene: gbuffer ? 1 : 0,
-    // No shadow maps yet: the light pass falls back to its traced shadows.
+    // The master light's shadow maps (updateShadows). With none, the light pass uses its traced shadows.
     // Every sampler a shader declares needs a value here, even an empty one: samplers left out all
     // sit on texture unit 0, and WebGL refuses to draw with a 2D and a cube sampler on one unit.
     uHasKeyShadow: 0, uKeyShadowSize: 1, uSunShadowCaster: 0, uSunShadowSize: 1, uSunShadowFov: 1,
     uKeyShadowCube: null, uSunShadowMap: null,
+    uSunShadowPos: new THREE.Vector3(), uSunShadowRight: new THREE.Vector3(), uSunShadowUp: new THREE.Vector3(),
+    uSunShadowForward: new THREE.Vector3(),
   });
 
   const live = layers.map((l) => {
@@ -193,6 +198,113 @@ export function createStack(renderer, layers, sources) {
     quad.material = mat;
     renderer.setRenderTarget(rt);
     renderer.render(scene, camera);
+  }
+
+  // ---- shadow maps for the master light (ShadowMaps.cs, LayerStack.UpdateShadowMaps) --------------
+  // A shadow map is the geometry layers drawn again from the light's eye into a private G-buffer;
+  // the hit distance along that eye's rays (the normal target's alpha) is what the light pass reads.
+  // It is kept in 32-bit float so the bias can stay small.
+  const preciseType = ext('EXT_color_buffer_float') ? THREE.FloatType : THREE.HalfFloatType;
+  function shadowTarget(n) {
+    const t = gbufferTarget(n, n);
+    t.textures[1].type = preciseType;
+    return t;
+  }
+  // { size, face, cube, sun, key: {...bake key}, sunKey, nextFace, keyValid, sunValid, caster, counts }
+  let shadows = null;
+  function releaseShadows() {
+    if (!shadows) return;
+    shadows.face.dispose(); shadows.cube.dispose(); shadows.sun?.dispose();
+    shadows = null;
+  }
+  const setCamera = (b) => {
+    shared.uCamPos.value.fromArray(b.position); shared.uCamRight.value.fromArray(b.right);
+    shared.uCamUp.value.fromArray(b.up); shared.uCamForward.value.fromArray(b.forward);
+    shared.uCamFov.value = b.fov;
+  };
+  // Draw every enabled geometry layer into `rt` (n x n) from another eye (RenderGeometryFromEye). The
+  // camera is only uniforms, so the shaders need nothing new. A layer that reads the geometry below it
+  // sees none here, the state it already falls back from.
+  function renderGeometryFromEye(rt, eye, n) {
+    setCamera(cameraBasis(eye));
+    shared.uResolution.value.set(n, n);
+    renderer.setRenderTarget(rt);
+    renderer.setClearColor(0x000000, 0);
+    renderer.clear(true, true, false);
+    for (const g of live) {
+      if (!g.enabled || g.kind !== 'geometry' || g.aux || !g.mat || failed.has(g.name)) continue;
+      const below = g.uniforms.uSceneNormal.value;
+      g.uniforms.uSceneNormal.value = null;
+      draw(g.mat, rt);
+      g.uniforms.uSceneNormal.value = below;
+    }
+  }
+  const same = (a, b) => !!a && !!b && a.every((x, i) => Math.abs(x - b[i]) < 1e-4);
+  // Called right before the master light draws. pose: the scene camera. Leaves the shared camera
+  // uniforms and uResolution as it found them.
+  function updateShadows(l, pose, basis, lightPos, sky) {
+    const cfg = shadowSettings(reader(l));
+    if (cfg.mode === SHADOW_OFF) {
+      releaseShadows();
+      shared.uHasKeyShadow.value = 0; shared.uSunShadowCaster.value = 0;
+      shared.uKeyShadowCube.value = null; shared.uSunShadowMap.value = null;
+      return;
+    }
+    const n = cfg.size, isLive = cfg.mode === SHADOW_LIVE;
+    if (shadows && shadows.size !== n) releaseShadows();
+    shadows ??= {
+      size: n, face: shadowTarget(n), sun: null, nextFace: 0, keyValid: false, sunValid: false, caster: 0, keyRenders: 0, sunRenders: 0,
+      cube: new THREE.WebGLCubeRenderTarget(n, { type: preciseType, format: THREE.RGBAFormat, depthBuffer: false,
+        generateMipmaps: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }),
+    };
+    const sh = shadows;
+    // Which geometry layers take part and whether each is on. Their params aren't in it: they move
+    // every frame for anything animated, and Live is the mode for that.
+    const sig = live.filter((g) => g.kind === 'geometry' && !g.aux).map((g) => `${g.name}:${g.enabled ? 1 : 0}`).join('|');
+
+    // Key light: a cube around uLightPos. Live with the light still: two faces a frame, in turn.
+    const keyStale = !sh.keyValid || sh.keySig !== sig || !same(sh.keyPos, lightPos);
+    if (isLive || keyStale) {
+      let first = 0, count = 6;
+      if (!keyStale) { first = sh.nextFace; count = FACES_PER_LIVE_FRAME; sh.nextFace = (sh.nextFace + count) % 6; } else sh.nextFace = 0;
+      for (let k = 0; k < count; k++) {
+        const f = (first + k) % 6;
+        renderGeometryFromEye(sh.face, cubeFaceEye(lightPos, f), n);
+        copy.uniforms.uTex.value = sh.face.textures[1];
+        quad.material = copy;
+        renderer.setRenderTarget(sh.cube, f);
+        renderer.render(scene, camera);
+      }
+      sh.keyPos = [...lightPos]; sh.keySig = sig; sh.keyValid = true; sh.keyRenders++;
+    }
+
+    // Sun or moon: one far-perspective map around where the camera looks.
+    const sun = cfg.sunEnabled ? sunShadowEye(sky, pose.target, cfg.sunRange) : null;
+    if (sun) {
+      sh.sun ??= shadowTarget(n);
+      const stale = !sh.sunValid || sh.sunSig !== sig || Math.abs(cfg.sunRange - sh.sunRange) > 1e-4
+        || !same(sh.sunPos, sun.eye.position) || !same(sh.sunFocus, sun.focus);
+      if (isLive || stale) {
+        renderGeometryFromEye(sh.sun, sun.eye, n);
+        sh.sunPos = [...sun.eye.position]; sh.sunFocus = [...sun.focus]; sh.sunRange = cfg.sunRange; sh.sunSig = sig;
+        sh.sunValid = true; sh.sunRenders++;
+      }
+      const b = cameraBasis(sun.eye);
+      shared.uSunShadowPos.value.fromArray(b.position); shared.uSunShadowRight.value.fromArray(b.right);
+      shared.uSunShadowUp.value.fromArray(b.up); shared.uSunShadowForward.value.fromArray(b.forward);
+      shared.uSunShadowFov.value = b.fov;
+      shared.uSunShadowSize.value = n;
+      shared.uSunShadowMap.value = sh.sun.textures[1];
+    } else sh.sunValid = false;
+    sh.caster = sun && sh.sunValid ? sun.caster : 0;
+
+    shared.uHasKeyShadow.value = sh.keyValid ? 1 : 0;
+    shared.uKeyShadowCube.value = sh.cube.texture;
+    shared.uKeyShadowSize.value = n;
+    shared.uSunShadowCaster.value = sh.caster;
+    if (!sh.caster) shared.uSunShadowMap.value = null;
+    setCamera(basis);
+    shared.uResolution.value.set(w, h);
   }
 
   // Boil a buffer down to PROBE_N x PROBE_N bytes and say what's in it.
@@ -289,7 +401,8 @@ export function createStack(renderer, layers, sources) {
       // Shared engine state, from the first camera layer and the light layer that carries the rig.
       const camLayer = live.find((l) => l.kind === 'camera');
       const lightLayer = live.find((l) => l.kind === 'light' && isParam(l, 'uKeyAz'));
-      const cam = cameraBasis(camLayer ? cameraFromRig(reader(camLayer), time, bar) : fallbackCamera());
+      const pose = camLayer ? cameraFromRig(reader(camLayer), time, bar) : fallbackCamera();
+      const cam = cameraBasis(pose);
       const light = lightLayer ? lightPosition(reader(lightLayer)) : fallbackLight();
       const sky = lightLayer ? skyFromRig(reader(lightLayer), (n) => isParam(lightLayer, n), bar) : noSky();
       shared.uTime.value = time; shared.uBeat.value = beat; shared.uBar.value = bar;
@@ -345,6 +458,15 @@ export function createStack(renderer, layers, sources) {
           if (view?.layer === l) { stopped = { tex: gbuffer.textures[0], mode: 0 }; break; }
           continue;
         }
+        // The master light (the one that carries the key-light rig) gets its shadow maps first.
+        if (l === lightLayer && gbuffer) {
+          updateShadows(l, pose, cam, light, sky);
+          if (probing && shadows) {
+            report.push(`${l.name} shadow maps: ${shadows.size}×${shadows.size}, key light cube drawn ${shadows.keyRenders} time${shadows.keyRenders === 1 ? '' : 's'}`
+              + (shadows.caster ? `, ${shadows.caster === 1 ? 'sun' : 'moon'} map drawn ${shadows.sunRenders}` : ', no sun or moon map'));
+            const err = drainErrors(`${l.name} shadow maps`); if (err) report.push(err);
+          }
+        }
         let content = scratch;
         if (l.hist) { u.uFeedback.value = l.hist[0].texture; content = l.hist[1]; }
         draw(l.mat, content);
@@ -378,6 +500,7 @@ export function createStack(renderer, layers, sources) {
     },
     dispose() {
       for (const t of targets()) t.dispose();
+      releaseShadows();
       for (const l of live) l.mat?.dispose();
       composite.dispose(); present.dispose(); copy.dispose(); probeMat.dispose(); debugMat.dispose();
       probeRT.dispose(); quad.geometry.dispose();

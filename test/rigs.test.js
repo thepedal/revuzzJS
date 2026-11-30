@@ -60,3 +60,43 @@ test('song clock: accumulates, freezes, resets, holds through a seek', () => {
   v['/rebuzz/song/beat'] = 0.01; c.update(get);
   near(c.beats, 0);                                                    // a jump to the top: back to the start
 });
+
+// ---- shadow maps ----------------------------------------------------------------------------------
+import { shadowSettings, cubeFaceEye, sunShadowEye, cameraBasis as basisOf, SUN_EYE_DISTANCE } from '../public/revuzz/rigs.js';
+
+test('shadow map settings are read from the light layer as ShadowSettings does', () => {
+  const v = (o) => (n, f) => o[n] ?? f;
+  assert.deepEqual(shadowSettings(v({})), { mode: 0, size: 512, sunRange: 12, sunEnabled: false });
+  assert.deepEqual(shadowSettings(v({ uShadowMap: 1.6, uShadowRes: 2, uSunShadowRange: 99, uSunEnable: 1 })), { mode: 2, size: 1024, sunRange: 40, sunEnabled: true });
+  assert.equal(shadowSettings(v({ uShadowRes: 0 })).size, 256);
+  assert.equal(shadowSettings(v({ uShadowMap: 7 })).mode, 2);
+});
+
+test('the cube face eyes match GL\'s face orientation', () => {
+  // GL samples face texel (s, t) along major + sc(2s-1) + tc(2t-1). For each face, [major, sc, tc]:
+  const GL = [
+    [[1, 0, 0], [0, 0, -1], [0, -1, 0]], [[-1, 0, 0], [0, 0, 1], [0, -1, 0]],
+    [[0, 1, 0], [1, 0, 0], [0, 0, 1]], [[0, -1, 0], [1, 0, 0], [0, 0, -1]],
+    [[0, 0, 1], [1, 0, 0], [0, -1, 0]], [[0, 0, -1], [-1, 0, 0], [0, -1, 0]],
+  ];
+  const round = (a) => a.map((x) => Math.round(x) + 0);
+  for (let f = 0; f < 6; f++) {
+    const b = basisOf(cubeFaceEye([3, 2, 1], f));
+    assert.deepEqual([round(b.forward), round(b.right), round(b.up)], GL[f], `face ${f}`);
+    assert.ok(Math.abs(b.fov - Math.PI / 2) < 1e-12);
+    assert.deepEqual(b.position, [3, 2, 1]);
+  }
+});
+
+test('the sun map eye sits up the light from a focus snapped to a grid', () => {
+  const up = { sun: [0, 1, 0], moon: [0, -1, 0] };
+  const s = sunShadowEye(up, [1.4, 1.3, -0.2], 12);                  // grid = 3
+  assert.equal(s.caster, 1);
+  assert.deepEqual(s.focus.map((x) => x + 0), [0, 0, 0]);
+  assert.deepEqual(s.eye.position, [0, SUN_EYE_DISTANCE, 0]);
+  assert.deepEqual(s.eye.worldUp, [0, 0, 1]);                       // looking straight down: another up
+  assert.ok(Math.abs(s.eye.fov - 2 * Math.atan(12 / 70) * 180 / Math.PI) < 1e-9);
+  assert.equal(sunShadowEye({ sun: [0.8, -0.6, 0], moon: [-0.8, 0.6, 0] }, [0, 0, 0], 12).caster, 2);   // sun down, moon up
+  assert.equal(sunShadowEye({ sun: [1, 0.01, 0], moon: [-1, -0.01, 0] }, [0, 0, 0], 12), null);         // both at the horizon
+  assert.equal(sunShadowEye({ sun: [0, 0, 0], moon: [0, 0, 0] }, [0, 0, 0], 12), null);                 // no sun rig
+});

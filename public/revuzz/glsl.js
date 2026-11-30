@@ -65,7 +65,7 @@ export const STANDARD_UNIFORMS = new Set([
   'uCamPos', 'uCamRight', 'uCamUp', 'uCamForward', 'uCamFov',
   'uLightPos', 'uSunDir', 'uMoonDir', 'uSunsetWarmth', 'uMoonPhase',
   'gAlbedo', 'gNormal', 'gMaterial', 'uHasScene', 'uSceneNormal',
-  // Shadow maps aren't ported; the stack reports "none" and the light pass uses its traced shadows.
+  // The master light's shadow maps (stack.js updateShadows).
   'uKeyShadowCube', 'uHasKeyShadow', 'uKeyShadowSize', 'uSunShadowMap', 'uSunShadowCaster', 'uSunShadowPos',
   'uSunShadowRight', 'uSunShadowUp', 'uSunShadowForward', 'uSunShadowFov', 'uSunShadowSize',
 ]);
