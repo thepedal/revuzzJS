@@ -9,17 +9,18 @@
 //
 // which holds what can be changed here: the panel's overrides of the project's params. Save As
 // copies the .revuzz byte for byte, so layers, slots and tracks this port doesn't draw yet (shadow
-// maps, projector and simulate layers, video and text inputs, automation) come through untouched.
+// maps, projector and simulate layers, text inputs, automation) come through untouched.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { SUPPORTED_KINDS } from '../public/revuzz/glsl.js';
+import { IMAGE_EXT } from '../public/revuzz/project.js';
 
 export const FORMAT = 'revuzzjs.project';
 export const VERSION = 1;
 export const SIDECAR_EXT = '.revuzzjs.json';
 export const NODES_EXT = '.nodes.json';              // ReVuzz's own node-layout file
-export const IMAGE_EXT = /\.(png|jpe?g|webp|bmp|hdr|exr)$/i;
+export { IMAGE_EXT };
 export const MAX_RECENT = 10;
 
 export const sidecarPath = (file) => file + SIDECAR_EXT;
@@ -28,11 +29,12 @@ export const sidecarPath = (file) => file + SIDECAR_EXT;
 
 const baseName = (ref) => String(ref ?? '').split(/[\\/]/).pop();
 
-// { shaders: [{ ref, played }], images: [ref] } as written in the project, one entry per file name.
+// { shaders: [{ ref, played }], images: [ref], videos: [ref] } as written in the project, one entry
+// per file name. A slot's file is a still image by its extension, and otherwise a video.
 export function projectRefs(text) {
   const p = JSON.parse(text);
   if (!p || typeof p !== 'object' || !Array.isArray(p.Layers)) throw new Error('not a ReVuzz project (no Layers)');
-  const shaders = new Map(), images = new Map();
+  const shaders = new Map(), images = new Map(), videos = new Map();
   for (const l of p.Layers) {
     if (!l || typeof l !== 'object') continue;
     const s = baseName(l.Shader);
@@ -41,10 +43,12 @@ export function projectRefs(text) {
     if (/^[\w.-]+\.frag$/.test(s)) shaders.set(s, { ref: String(l.Shader), played: played || !!shaders.get(s)?.played });
     for (const ref of [l.Video, ...Object.values(l.Textures ?? {})]) {
       const f = baseName(ref);
-      if (IMAGE_EXT.test(f) && !images.has(f)) images.set(f, String(ref));
+      if (!/\.[A-Za-z0-9]+$/.test(f)) continue;
+      const into = IMAGE_EXT.test(f) ? images : videos;
+      if (!into.has(f)) into.set(f, String(ref));
     }
   }
-  return { shaders: [...shaders.values()], images: [...images.values()] };
+  return { shaders: [...shaders.values()], images: [...images.values()], videos: [...videos.values()] };
 }
 
 // A folder's files by lower-cased name, a few levels down. Built once per folder per open.
@@ -89,13 +93,14 @@ export function makeResolver(projectDir, libraryDirs = []) {
 
 // Read a project and what it uses. builtin(name) says whether the app ships a shader of that name.
 // Returns { file, name, text, shaders: { 'x.frag': source }, images: { 'sky.hdr': path },
-//           missing: [file name], local: [path under the project's folder], routing, sidecarError }.
+//           videos: { 'loop.mp4': path }, missing: [file name], local: [path under the project's
+//           folder], routing, sidecarError }.
 export function readProject(file, { libraryDirs = [], builtin = () => false } = {}) {
   const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
   const refs = projectRefs(text);
   const dir = path.dirname(file);
   const resolve = makeResolver(dir, libraryDirs);
-  const shaders = {}, images = {}, missing = [], local = [];
+  const shaders = {}, images = {}, videos = {}, missing = [], local = [];
   const inProject = (f) => !path.relative(dir, f).startsWith('..') && !path.isAbsolute(path.relative(dir, f));
   for (const { ref, played } of refs.shaders) {
     const name = baseName(ref), f = resolve(ref);
@@ -106,10 +111,50 @@ export function readProject(file, { libraryDirs = [], builtin = () => false } = 
     const name = baseName(ref), f = resolve(ref);
     if (f) { images[name] = f; if (inProject(f)) local.push(f); } else missing.push(name);
   }
+  for (const ref of refs.videos) {
+    const name = baseName(ref), f = resolve(ref);
+    if (f) { videos[name] = f; if (inProject(f)) local.push(f); } else missing.push(name);
+  }
   let routing = null, sidecarError = null;
   try { routing = parseSidecar(fs.readFileSync(sidecarPath(file), 'utf8')).routing; }
   catch (e) { if (e.code !== 'ENOENT') sidecarError = e.message; }
-  return { file, name: path.basename(file), text, shaders, images, missing, local, routing, sidecarError };
+  return { file, name: path.basename(file), text, shaders, images, videos, missing, local, routing, sidecarError };
+}
+
+// ---- sending a video to the page ----------------------------------------------------------------
+
+export const VIDEO_TYPES = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm',
+  '.mkv': 'video/x-matroska', '.ogv': 'video/ogg', '.ogg': 'video/ogg', '.avi': 'video/x-msvideo',
+  '.mpg': 'video/mpeg', '.mpeg': 'video/mpeg', '.wmv': 'video/x-ms-wmv' };
+
+// The bytes a Range header asks for out of a file of `size` bytes: { start, end } (inclusive),
+// null for the whole file (no header, or one this doesn't understand), or false if it can't be met.
+export function byteRange(header, size) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(String(header ?? '').trim());
+  if (!m || (m[1] === '' && m[2] === '')) return null;
+  let start, end;
+  if (m[1] === '') { start = Math.max(0, size - Number(m[2])); end = size - 1; }   // the last N bytes
+  else { start = Number(m[1]); end = m[2] === '' ? size - 1 : Math.min(Number(m[2]), size - 1); }
+  return start > end || start >= size ? false : { start, end };
+}
+
+// Answer a request for a file, whole or in the part a video element asks for as it plays and seeks.
+export function sendFile(file, req, res) {
+  let size;
+  try { const st = fs.statSync(file); if (!st.isFile()) throw new Error('not a file'); size = st.size; }
+  catch { res.writeHead(404).end('not found'); return; }
+  const head = { 'Content-Type': VIDEO_TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream',
+    'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store' };
+  const range = byteRange(req?.headers?.range, size);
+  if (range === false) { res.writeHead(416, { ...head, 'Content-Range': `bytes */${size}` }).end(); return; }
+  const { start, end } = range ?? { start: 0, end: size - 1 };
+  res.writeHead(range ? 206 : 200, { ...head, 'Content-Length': size ? end - start + 1 : 0,
+    ...(range ? { 'Content-Range': `bytes ${start}-${end}/${size}` } : {}) });
+  if (req?.method === 'HEAD' || size === 0) { res.end(); return; }
+  const stream = fs.createReadStream(file, { start, end });
+  stream.on('error', () => res.destroy());
+  res.on('close', () => stream.destroy());
+  stream.pipe(res);
 }
 
 // ---- the ReVuzzJS file beside the project -------------------------------------------------------

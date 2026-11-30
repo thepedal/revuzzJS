@@ -19,9 +19,21 @@ export function parseHeader(src) {
     auxMip: !!h.auxMip,    // that buffer tiles (repeat wrap) and is mipmapped
     blend: String(h.blend ?? 'normal').toLowerCase(),
     params: Array.isArray(h.params) ? h.params : [],
-    // Image inputs ("textures": ["uEnvMap"]). Each also gets a float <name>Linear: 1 for an HDR image.
-    textures: Array.isArray(h.textures) ? h.textures.filter((t) => typeof t === 'string') : [],
+    // Image and video inputs. Each also gets a float <name>Linear: 1 for an HDR image.
+    textures: textureSlots(h),
   };
+}
+
+// The sampler names a header asks the engine to feed (ShaderHeader.cs): the older "video" key (any
+// string, even "") is one slot named uVideo, then "textures": each a name or { "name": ... }.
+function textureSlots(h) {
+  const out = [];
+  if (typeof h.video === 'string') out.push('uVideo');
+  for (const t of Array.isArray(h.textures) ? h.textures : []) {
+    const name = typeof t === 'string' ? t : (t && typeof t === 'object' && typeof t.name === 'string' ? t.name : '');
+    if (name && !out.includes(name)) out.push(name);
+  }
+  return out;
 }
 
 // Layer kinds the browser stack draws. Projectors and compute sims (simulate) are skipped: they need

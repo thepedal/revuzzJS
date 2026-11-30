@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseHeader, toWebGL2, declaredUniforms, missingUniforms, routableParams } from '../public/revuzz/glsl.js';
-import { parseProject, blendCode, classifyImport, readImport, writeImport, shaderNames, addShaders, imageNames } from '../public/revuzz/project.js';
+import { parseProject, blendCode, classifyImport, readImport, writeImport, shaderNames, addShaders, mediaNames, isImage } from '../public/revuzz/project.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const shaders = path.join(here, '..', 'public', 'revuzz', 'shaders');
@@ -104,11 +104,23 @@ test('import: only the shaders a project uses are kept', () => {
   assert.equal(shaderNames('nope').size, 0);
 });
 
-test('import: image inputs are found by file name', () => {
+test('import: image and video inputs are found by file name', () => {
   const text = JSON.stringify({ Layers: [
     { Name: 'sky', Shader: 'sky_ibl.frag', Kind: 'Generator', Textures: { uEnvMap: 'media\\studio.hdr' } },
     { Name: 'v', Shader: 'videosource.frag', Kind: 'Generator', Video: 'clips/loop.mp4', Textures: { uTex: 'media/floor.PNG' } }] });
-  assert.deepEqual([...imageNames(text)], ['studio.hdr', 'floor.PNG']);
+  assert.deepEqual([...mediaNames(text)], ['studio.hdr', 'loop.mp4', 'floor.PNG']);
   assert.deepEqual(parseProject(text).layers[0].textures, { uEnvMap: 'studio.hdr' });
+  assert.deepEqual(parseProject(text).layers[1].textures, { uVideo: 'loop.mp4', uTex: 'floor.PNG' });
   assert.equal(classifyImport('studio.hdr', '').kind, 'image');
+  assert.equal(classifyImport('loop.MP4', '').kind, 'image');
+  // As ReVuzz's TextureSlot: a still by its extension, anything else is a video.
+  assert.deepEqual(['a.png', 'a.TGA', 'a.exr', 'a.gif'].map(isImage), [true, true, true, true]);
+  assert.deepEqual(['a.mp4', 'a.mov', 'a.webm'].map(isImage), [false, false, false]);
+});
+
+test('the older "video" header key is a uVideo slot', () => {
+  const h = parseHeader('/*@revuzz\n{ "kind": "geometry", "video": "", "textures": ["uTexFloor", { "name": "uTexWall", "default": "" }] }\n*/\nuniform sampler2D uVideo;');
+  assert.deepEqual(h.textures, ['uVideo', 'uTexFloor', 'uTexWall']);
+  assert.deepEqual(missingUniforms('/*@revuzz\n{ "video": "" }\n*/\nuniform sampler2D uVideo; uniform float uVideoLinear;'), []);
+  assert.deepEqual(parseHeader('/*@revuzz\n{ "kind": "generator" }\n*/').textures, []);
 });
