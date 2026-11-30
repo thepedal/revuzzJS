@@ -75,3 +75,5 @@ body.dock #sourcesBox > summary { list-style: none; cursor: default; color: #8a9
 body.dock #sceneInfoDiag select { width: 100%; max-width: none; margin-top: 4px; }
 body.dock #sceneInfoDiag label { display: block; }
 body.dock.drop .pane { outline: 1px dashed #7fd38a; }
+body.dock #sources li.hint { white-space: normal; color: #6c7486; }
+body.dock #sceneInfoCheck { margin-top: 4px; }

@@ -125,14 +125,14 @@ function showSceneInfo() {
   const was = list.hidden, first = !list.dataset.for;
   list.replaceChildren(...lines.map((t) => Object.assign(document.createElement('li'), { textContent: t })));
   // Open the list by itself when something is wrong; otherwise leave it as the user had it.
-  if (DOCK) list.hidden = false;      // the control window has the room: notes and the layer list stay open
-  else if (first || info.bad !== (list.dataset.for === 'bad')) list.hidden = !info.bad; else list.hidden = was;
+  if (first || info.bad !== (list.dataset.for === 'bad')) list.hidden = !info.bad; else list.hidden = was;
   list.dataset.for = info.bad ? 'bad' : 'ok';
   document.getElementById('sceneInfoWhy').hidden = !lines.length;
   document.getElementById('sceneInfoRetry').hidden = !info.retry;
   // Diagnostics: look at one layer's output, and measure again.
   const $view = document.getElementById('sceneInfoView');
-  document.getElementById('sceneInfoDiag').hidden = list.hidden || !info.views?.length;
+  // In the control window the layer list is always there; the measurements stay behind "why?".
+  document.getElementById('sceneInfoDiag').hidden = (list.hidden && !DOCK) || !info.views?.length;
   if (info.views && $view.options.length !== info.views.length + 1) {
     $view.replaceChildren(new Option('the finished picture', ''), ...info.views.map((v, i) => new Option(v, i)));
     if (DOCK) $view.size = Math.min(10, $view.options.length);    // a list of the layers, not a dropdown
@@ -209,6 +209,10 @@ function buildRoutes() {
     return li;
   }));
   $srcCount.textContent = router.sources.length;
+  if (DOCK && !router.sources.length) {
+    $sources.replaceChildren(Object.assign(document.createElement('li'), { className: 'hint',
+      textContent: 'Nothing received yet. Press play in ReBuzz; taps and parameters are listed here as they arrive.' }));
+  }
 }
 
 $smooth.onchange = () => { router.smooth = $smooth.checked; persist(); };
@@ -389,6 +393,7 @@ function updatePanel(shown) {
   });
   const used = new Set(router.targets.map((t) => router.route[t].src));
   for (const li of $sources.children) {
+    if (!li.dataset.addr) continue;                         // the control window's "nothing yet" line
     const v = router.vals.get(li.dataset.addr) ?? 0;
     li.lastChild.textContent = v.toFixed(3);
     li.classList.toggle('used', used.has(li.dataset.addr));
@@ -441,6 +446,7 @@ const PREVIEW_STORE = 'revuzzjs.app.preview';
 let preview = true;
 if (DOCK) {
   document.getElementById('sourcesBox').open = true;
+  document.querySelector('#sceneInfoDiag label').firstChild.textContent = 'layers (click one to preview the picture after it) ';
   const $preview = document.getElementById('preview');
   document.getElementById('previewBox').hidden = false;
   preview = $preview.checked = localStorage.getItem(PREVIEW_STORE) !== '0';

@@ -49,3 +49,11 @@ test('a taken port gives a readable error and leaves the bridge stopped', async 
   await b.start();          // the UDP socket from the failed start was released
   await b.stop();
 });
+
+test('a taken OSC port is reported too', async () => {
+  const a = createBridge({ oscHost: '127.0.0.1', oscPort: OSC + 4, httpPort: HTTP + 4 });
+  const b = createBridge({ oscHost: '127.0.0.1', oscPort: OSC + 4, httpPort: HTTP + 5 });
+  await a.start();
+  await assert.rejects(b.start(), /UDP port \d+ is taken/);
+  await a.stop();
+});
