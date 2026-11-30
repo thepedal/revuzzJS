@@ -1,6 +1,7 @@
-// `npm run app`: start the desktop app. Newer npm versions don't run a package's install script
-// unless it has been approved, which leaves Electron without its program file ("Electron failed to
-// install correctly"). So check for it first, and fetch it with Electron's own installer if needed.
+// `npm run app`: start the desktop app. Electron's program file is fetched on first use, not by
+// `npm install` (npm no longer runs unapproved install scripts), so check for it here and say what
+// is happening while it downloads. Electron is then started by its full path, so a stray
+// electron.exe in the project folder can't be picked up in its place.
 
 import fs from 'node:fs';
 import path from 'node:path';

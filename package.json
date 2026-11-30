@@ -17,8 +17,8 @@
     "ws": "^8.18.0"
   },
   "devDependencies": {
-    "electron": "^33.4.11",
-    "electron-builder": "^25.1.8"
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
   },
   "main": "app/main.js",
   "author": "thepedal",

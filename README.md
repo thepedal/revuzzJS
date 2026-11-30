@@ -68,8 +68,8 @@ npm install
 npm run app
 ```
 
-The first `npm run app` fetches Electron itself if `npm install` left it out (newer npm versions
-don't run install scripts, and warn about `electron` instead).
+The first `npm run app` fetches Electron (about 100 MB, once), so it takes a minute. Tested with
+Node 22 and Node 26.
 
 Or build an installer and a portable `.exe` into `dist/` with `npm run dist` (on Windows). Every pull
 request and every push to `main` also builds both on GitHub: open the run under **Actions > Windows
