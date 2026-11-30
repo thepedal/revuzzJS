@@ -23,6 +23,13 @@ function render() {
   $('autostart').checked = c.autostart;
   renderStats();
 
+  const p = st.project;
+  $('projName').textContent = (p.name ?? 'demo project') + (p.dirty ? ' *' : '');
+  $('projName').title = [p.path ?? (p.name ? 'Imported in the panel. Save as… puts it in a file.' : 'Built in. Open a .revuzz project to play your own.'),
+    p.dirty ? 'The routing has changes that are not saved.' : ''].filter(Boolean).join('\n');
+  $('projSave').disabled = $('projSaveAs').disabled = !p.name;
+  $('projReload').disabled = !p.path;
+
   const urls = on ? [st.pageUrl, ...st.lanUrls] : [];
   $('urls').replaceChildren(...urls.map((u, i) => {
     const li = document.createElement('li');
@@ -80,6 +87,10 @@ for (const id of ['oscPort', 'httpPort']) {
   $(id).onkeydown = (e) => { if (e.key === 'Enter') { $(id).blur(); if (!st.running) toggleBridge(); } };
 }
 $('autostart').onchange = (e) => set({ autostart: e.target.checked });
+
+for (const [id, req] of [['projOpen', 'project-open'], ['projSave', 'project-save'], ['projSaveAs', 'project-save-as'], ['projReload', 'project-reload']]) {
+  $(id).onclick = () => api.request(req);
+}
 
 $('outToggle').onclick = () => api.request(st.output.open ? 'output-close' : 'output-open');
 $('display').onchange = (e) => set({ output: { display: Number(e.target.value) } });

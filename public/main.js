@@ -36,8 +36,10 @@ for (const s of SCENES) {
   try { saved = JSON.parse(localStorage.getItem(s.store)); } catch {}
   s.router = new Router(s.mod.routes, saved);
 }
-const persist = () => { if (!FOLLOW) localStorage.setItem(cur.store, JSON.stringify(router.save())); };
-const persistAll = () => { if (!FOLLOW) for (const s of SCENES) localStorage.setItem(s.store, JSON.stringify(s.router.save())); };
+// `leaving`: the page is about to reload with another project, whose routing is already stored.
+let leaving = false;
+const persist = () => { if (!FOLLOW && !leaving) localStorage.setItem(cur.store, JSON.stringify(router.save())); };
+const persistAll = () => { if (!FOLLOW && !leaving) for (const s of SCENES) localStorage.setItem(s.store, JSON.stringify(s.router.save())); };
 
 const fromHash = SCENES.findIndex((s) => s.id === location.hash.slice(1));
 let cur = SCENES[fromHash >= 0 ? fromHash : Math.max(0, SCENES.findIndex((s) => s.id === localStorage.getItem(SCENE_STORE)))];
@@ -151,8 +153,10 @@ document.getElementById('sceneInfoDemo').onclick = async () => { writeImport(loc
 
 // The ReVuzz scene reads its project when the page loads, so a new project means a reload.
 const REVUZZ = SCENES.find((s) => s.id === 'revuzz');
-function showRevuzz() {
+function showRevuzz(routing = null) {
+  leaving = true;
   localStorage.removeItem(REVUZZ.store);            // overrides belong to the project they were made on
+  if (routing) localStorage.setItem(REVUZZ.store, JSON.stringify(routing));   // ...or come with it (the app's File > Open)
   localStorage.setItem(SCENE_STORE, 'revuzz');
   localStorage.setItem(RELOAD_STORE, String(Date.now()));   // the output window reloads with us
   // Drops any ?revuzz=, which would win over an import, and keeps the app's own flags.
@@ -457,6 +461,44 @@ if (DOCK) {
     localStorage.setItem(PREVIEW_STORE, preview ? '1' : '0');
     canvas.classList.toggle('off', !preview);
     $preview.blur();
+  };
+
+  // The app's File menu (app/main.js) works through these. It reads project files from disk and
+  // serves them from the bridge; here they go into the page's storage like an import.
+  window.revuzzjsApp = {
+    // What is loaded, and the ReVuzz scene's routing as the panel has it now.
+    state: () => ({ project: readImport(localStorage)?.name ?? null, routing: REVUZZ.router.save(), targets: REVUZZ.router.targets }),
+    projectText: () => readImport(localStorage)?.text ?? null,
+    // base: where the bridge serves { name, text, shaders, images: [name], routing } and the images.
+    // keep: hold on to the shaders and images already stored (Save As of what is on screen).
+    async open(base, { keep = false } = {}) {
+      try {
+        const res = await fetch(base + 'project.json');
+        if (!res.ok) throw new Error(`the app's project copy is gone (${res.status})`);
+        const b = await res.json();
+        const stored = readImport(localStorage);
+        keep ||= stored?.name === b.name;              // reloading the same project keeps files added by hand
+        const blobs = [];
+        for (const name of b.images) {
+          const r = await fetch(`${base}media/${encodeURIComponent(name)}`);
+          if (!r.ok) throw new Error(`${name}: ${r.status}`);
+          blobs.push([name, await r.blob()]);
+        }
+        if (!keep) await clearMedia();
+        for (const [name, blob] of blobs) await putMedia(name, blob);
+        writeImport(localStorage, { name: b.name, text: b.text, shaders: { ...(keep ? stored?.shaders : {}), ...b.shaders } });
+        setTimeout(() => showRevuzz(b.routing), 0);   // after this call has answered
+        return { ok: true };
+      } catch (e) {
+        return { ok: false, error: e?.name === 'QuotaExceededError' ? 'the project and its shaders are too big for the app\'s storage' : String(e?.message ?? e) };
+      }
+    },
+    async close() {
+      writeImport(localStorage, null);
+      await clearMedia().catch(() => {});
+      setTimeout(() => showRevuzz(), 0);
+      return { ok: true };
+    },
   };
 }
 // Output window: follow what the control window saves. Both are the same origin, so its writes

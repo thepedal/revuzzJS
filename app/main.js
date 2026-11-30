@@ -9,15 +9,21 @@
 //                   It follows what the control window saves (see "the desktop app's two windows"
 //                   in public/main.js).
 //
-//   npm run app
+//
+// File menu: Open, Save and Save As work on .revuzz project files on disk (see "project files"
+// below and app/project.js).
+//
+//   npm run app                        npm run app -- C:\songs\sprawl.revuzz
 
-import { app, BrowserWindow, WebContentsView, ipcMain, screen, shell, Menu, clipboard } from 'electron';
+import { app, BrowserWindow, WebContentsView, ipcMain, screen, shell, Menu, clipboard, dialog } from 'electron';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createBridge } from '../lib/bridge.js';
 import { cleanConfig, outputUrl, controlUrl } from './config.js';
+import * as proj from './project.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const configFile = path.join(app.getPath('userData'), 'config.json');
@@ -66,6 +72,7 @@ function state() {
       id: d.id, label: `${i + 1}: ${d.label || 'display'} ${d.size.width}×${d.size.height}` +
         (d.id === screen.getPrimaryDisplay().id ? ' (main)' : ''),
     })),
+    project: { name: project.name, path: project.path, dirty: project.dirty },
     version: app.getVersion(), angleNow: app.commandLine.getSwitchValue('use-angle') || 'default',
   };
 }
@@ -77,6 +84,7 @@ async function startBridge() {
   lastError = ''; lastStats = null;
   bridge = createBridge({
     oscHost: config.oscHost, oscPort: config.oscPort, httpPort: config.httpPort, statsEvery: 1000,
+    extra: serveProject,
     // The installed app carries three.js beside app.asar (see "extraResources" in package.json):
     // electron-builder leaves any node_modules folder called "examples" out, addons included.
     threeDir: app.isPackaged ? path.join(process.resourcesPath, 'three') : undefined,
@@ -114,13 +122,14 @@ const isPage = (url) => { try { const u = new URL(url); return u.hostname === 'l
 
 function openControl() {
   control = new BrowserWindow({
-    width: 1440, height: 900, minWidth: 1000, minHeight: 600, backgroundColor: '#0b0d12',
+    width: 1440, height: 990, minWidth: 1000, minHeight: 600, backgroundColor: '#0b0d12',
     title: 'ReVuzzJS', show: false,
     webPreferences: { preload: path.join(here, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   lockDown(control.webContents, () => false);
   control.loadFile(path.join(here, 'control.html'));
   control.once('ready-to-show', () => control.show());
+  control.on('page-title-updated', (e) => e.preventDefault());      // the title names the project
   control.on('closed', () => { control = null; panels = null; app.quit(); });
 }
 
@@ -177,6 +186,267 @@ function openOutput() {
   push();
 }
 
+// ---- project files ----------------------------------------------------------------------------
+// The page keeps the project it plays in its own storage (as the panel's import… always has). The
+// File menu reads a .revuzz and the shaders and images it uses from disk, serves that copy from the
+// bridge under a one-time address, and has the page take it in. What can be changed here is the
+// panel's overrides of the project's params; Save writes those beside the project and leaves the
+// .revuzz itself alone (app/project.js).
+const FILTERS = [{ name: 'ReVuzz project', extensions: ['revuzz'] }, { name: 'All files', extensions: ['*'] }];
+// path: the file it came from (null: the demo, or one imported in the panel). saved: the routing
+// that file's companion holds (null: none; undefined: not read yet).
+let project = { path: config.project || null, name: null, dirty: false, saved: undefined };
+let served = null, projectBusy = false, lastSnap = null;
+
+const builtin = (name) => fs.existsSync(path.join(here, '..', 'public', 'revuzz', 'shaders', name));
+const samePath = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+
+function serveProject(url, res) {
+  const prefix = served && `/app/${served.token}/`;
+  if (!prefix || !url.startsWith(prefix)) return false;
+  const rest = url.slice(prefix.length);
+  if (rest === 'project.json') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(served.json);
+    return true;
+  }
+  const name = rest.startsWith('media/') ? rest.slice(6) : '';
+  if (!Object.hasOwn(served.images, name)) { res.writeHead(404).end('not found'); return true; }
+  fs.readFile(served.images[name], (err, body) => {
+    if (err) { res.writeHead(404).end('not found'); return; }
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' }).end(body);
+  });
+  return true;
+}
+
+// Run one of the page's window.revuzzjsApp functions (public/main.js). `wait`: how long to keep
+// trying while the page is still loading. Returns undefined if the page isn't there.
+async function callPage(expr, wait = 0) {
+  const until = Date.now() + wait;
+  for (;;) {
+    if (panels && bridge?.running) {
+      try {
+        const r = await panels.webContents.executeJavaScript(`window.revuzzjsApp ? (${expr}) : '~none'`);
+        if (r !== '~none') return r;
+      } catch {}
+    }
+    if (Date.now() >= until) return undefined;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+const pageState = async () => { const s = await callPage('window.revuzzjsApp.state()'); if (s) lastSnap = s; return s ?? lastSnap; };
+
+function showProject() {
+  if (control) control.setTitle(`${project.dirty ? '*' : ''}${project.name ?? 'demo project'} - ReVuzzJS`);
+  buildMenu();
+  push();
+}
+
+// Keep up with the page: which project it holds (the panel can import or drop one itself, and
+// then there is no file behind it), and whether its routing has moved away from the saved one.
+async function syncProject() {
+  if (projectBusy) return;
+  const snap = await callPage('window.revuzzjsApp.state()');
+  if (!snap || projectBusy) return;
+  lastSnap = snap;
+  const before = JSON.stringify(project);
+  if (project.path && snap.project !== path.basename(project.path)) {
+    project.path = null; project.saved = null;
+    config = cleanConfig({ ...config, project: '' }); saveConfig();
+  }
+  if (project.path && project.saved === undefined) {         // open since the last run: read what was saved
+    try { project.saved = proj.parseSidecar(fs.readFileSync(proj.sidecarPath(project.path), 'utf8')).routing; }
+    catch { project.saved = null; }
+  }
+  project.name = snap.project;
+  project.dirty = !!snap.project && proj.isDirty(project.saved, snap.routing, snap.targets);
+  if (JSON.stringify(project) !== before) showProject();
+}
+
+function failed(what, e) {
+  log(`${what}: ${e.message}`);
+  if (control) dialog.showMessageBox(control, { type: 'error', title: 'ReVuzzJS', message: what, detail: e.message });
+}
+
+// Before the project on screen is replaced: offer to save routing that isn't in a file yet.
+// Returns false if the user backed out.
+async function okToLeave() {
+  await syncProject();
+  if (!project.dirty || !control) return true;
+  const { response } = await dialog.showMessageBox(control, {
+    type: 'question', title: 'ReVuzzJS', buttons: ['Save', "Don't Save", 'Cancel'], defaultId: 0, cancelId: 2, noLink: true,
+    message: `Save the routing changes for ${project.name}?`,
+    detail: 'The sources and gains set in Layers and parameters are replaced when another project opens.',
+  });
+  if (response === 2) return false;
+  return response === 1 || saveProject();
+}
+
+// keep: hold on to shaders and images the page already has. routing: start with this routing in
+// place of the saved one (a reload from disk keeps what is on screen).
+async function openProject(file, { ask = true, keep = false, routing } = {}) {
+  if (projectBusy) return false;
+  if (ask && !(await okToLeave())) return false;
+  projectBusy = true;
+  try {
+    if (!bridge?.running) {
+      await startBridge();
+      if (!bridge?.running) throw new Error(`The bridge is not running, and the project plays on the page it serves. ${lastError}`);
+    }
+    const p = proj.readProject(file, { libraryDirs: config.libraryDirs, builtin });
+    served = {
+      token: crypto.randomBytes(12).toString('hex'), images: p.images,
+      json: JSON.stringify({ name: p.name, text: p.text, shaders: p.shaders, images: Object.keys(p.images), routing: routing ?? p.routing }),
+    };
+    const r = await callPage(`window.revuzzjsApp.open(${JSON.stringify(`/app/${served.token}/`)}, ${JSON.stringify({ keep })})`, 20000);
+    if (!r?.ok) throw new Error(r?.error ?? 'The panels did not answer.');
+    project = { path: file, name: p.name, dirty: false, saved: p.routing };
+    config = cleanConfig({ ...config, project: file, recent: proj.addRecent(config.recent, file) });
+    saveConfig();
+    log(`opened ${file}: ${Object.keys(p.shaders).length} shaders and ${Object.keys(p.images).length} images from disk` +
+      (routing ? ', keeping the routing on screen' : p.routing ? `, routing from ${path.basename(proj.sidecarPath(file))}` : ''));
+    if (p.missing.length) log(`not found beside the project or in the shader and media folders: ${p.missing.join(', ')}`);
+    if (p.sidecarError) log(`${path.basename(proj.sidecarPath(file))} was not used: ${p.sidecarError}`);
+    // The page reloads with the project now; let it come back before looking at it again.
+    await new Promise((res) => setTimeout(res, 400));
+    await callPage('1', 20000);
+    return true;
+  } catch (e) {
+    if (e.code === 'ENOENT' && config.recent.some((f) => samePath(f, file))) {
+      config = cleanConfig({ ...config, recent: config.recent.filter((f) => !samePath(f, file)) }); saveConfig();
+    }
+    failed(`Could not open ${path.basename(file)}`, e.code === 'ENOENT' ? new Error(`${file} is not there any more.`) : e);
+    return false;
+  } finally {
+    served = null;
+    projectBusy = false;
+    showProject();
+    syncProject();
+  }
+}
+
+async function pickProject() {
+  if (!control) return false;
+  const start = project.path ?? config.recent[0];
+  const r = await dialog.showOpenDialog(control, { title: 'Open a ReVuzz project', properties: ['openFile'], filters: FILTERS,
+    ...(start ? { defaultPath: path.dirname(start) } : {}) });
+  if (r.canceled || !r.filePaths[0]) return false;
+  let file = r.filePaths[0];
+  // ReVuzz's node layout and this app's routing file sit beside the project; take the project.
+  for (const ext of [proj.NODES_EXT, proj.SIDECAR_EXT]) if (file.toLowerCase().endsWith(`.revuzz${ext}`)) file = file.slice(0, -ext.length);
+  return openProject(file);
+}
+
+// The routing to write: the panel's, plus saved overrides of params the page doesn't have today.
+async function routingNow(name) {
+  const snap = await pageState();
+  if (!snap || snap.project !== name) throw new Error('The panels are not showing this project. Start the bridge and try again.');
+  return proj.mergeRouting(project.saved, snap.routing, snap.targets);
+}
+
+async function saveProject() {
+  if (!project.path) return saveProjectAs();
+  try {
+    const routing = await routingNow(path.basename(project.path));
+    proj.saveSidecar(project.path, routing);
+    project.saved = routing; project.dirty = false;
+    log(`saved the routing of ${Object.keys(routing.route).length} params to ${proj.sidecarPath(project.path)} (${path.basename(project.path)} itself is not changed)`);
+    showProject();
+    return true;
+  } catch (e) { failed(`Could not save ${path.basename(project.path)}`, e); return false; }
+}
+
+async function saveProjectAs() {
+  if (!control || projectBusy) return false;
+  const snap = await pageState();
+  if (!snap?.project) {
+    dialog.showMessageBox(control, { type: 'info', title: 'ReVuzzJS', message: 'There is no project to save.', detail: 'The demo project is built in. Open a .revuzz project first.' });
+    return false;
+  }
+  const r = await dialog.showSaveDialog(control, { title: 'Save the project as', filters: FILTERS,
+    defaultPath: project.path ?? path.join(app.getPath('documents'), snap.project) });
+  if (r.canceled || !r.filePath) return false;
+  const dest = /\.revuzz$/i.test(r.filePath) ? r.filePath : `${r.filePath}.revuzz`;
+  if (project.path && samePath(dest, project.path)) return saveProject();
+  try {
+    const routing = await routingNow(snap.project);
+    const source = project.path;
+    const local = source ? proj.readProject(source, { libraryDirs: config.libraryDirs, builtin }).local : [];
+    const text = source ? null : await callPage('window.revuzzjsApp.projectText()');
+    const copied = proj.saveProjectAs(dest, { source, text, local });
+    proj.saveSidecar(dest, routing);
+    log(`saved a copy as ${dest}` + (copied ? `, with ${copied} of its shaders and images` : ''));
+    return openProject(dest, { ask: false, keep: true });
+  } catch (e) { failed(`Could not save ${path.basename(dest)}`, e); return false; }
+}
+
+// Read the project and its files again (after saving it in ReVuzz), keeping the panel's routing.
+async function reloadProject() {
+  if (!project.path || projectBusy) return false;
+  let routing;
+  try { routing = await routingNow(path.basename(project.path)); } catch {}
+  return openProject(project.path, { ask: false, routing });
+}
+
+async function closeProject() {
+  if (projectBusy || !(await okToLeave())) return false;
+  projectBusy = true;
+  try {
+    await callPage('window.revuzzjsApp.close()', 5000);
+    project = { path: null, name: null, dirty: false, saved: null };
+    config = cleanConfig({ ...config, project: '' }); saveConfig();
+    await new Promise((res) => setTimeout(res, 400));
+    await callPage('1', 20000);
+  } finally { projectBusy = false; showProject(); }
+  return true;
+}
+
+async function addLibraryDir() {
+  if (!control) return;
+  const r = await dialog.showOpenDialog(control, { title: 'A folder of shaders or images that projects use', properties: ['openDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return;
+  config = cleanConfig({ ...config, libraryDirs: [...config.libraryDirs, r.filePaths[0]] }); saveConfig();
+  buildMenu();
+  if (project.path) reloadProject();
+}
+
+const amp = (text) => text.replace(/&/g, '&&');          // a lone & in a menu label underlines the next letter
+function buildMenu() {
+  const open = !!project.name;
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { label: '&File', submenu: [
+      { label: '&Open Project…', accelerator: 'CmdOrCtrl+O', click: () => pickProject() },
+      { label: 'Open &Recent', submenu: [
+        ...config.recent.map((f) => ({ label: amp(f), click: () => openProject(f) })),
+        ...(config.recent.length ? [{ type: 'separator' }] : []),
+        { label: 'Clear Recent', enabled: config.recent.length > 0, click: () => { config = cleanConfig({ ...config, recent: [] }); saveConfig(); buildMenu(); } },
+      ] },
+      { label: 'Reload Project from &Disk', accelerator: 'F5', enabled: !!project.path, click: () => reloadProject() },
+      { type: 'separator' },
+      { label: '&Save', accelerator: 'CmdOrCtrl+S', enabled: open, click: () => saveProject() },
+      { label: 'Save &As…', accelerator: 'CmdOrCtrl+Shift+S', enabled: open, click: () => saveProjectAs() },
+      { type: 'separator' },
+      { label: '&Close Project', enabled: open, click: () => closeProject() },
+      { type: 'separator' },
+      { label: 'Shader and &Media Folders', submenu: [
+        { label: 'Add Folder…', click: () => addLibraryDir() },
+        ...(config.libraryDirs.length ? [{ type: 'separator' }] : []),
+        ...config.libraryDirs.map((d) => ({ label: amp(`Remove ${d}`), click: () => {
+          config = cleanConfig({ ...config, libraryDirs: config.libraryDirs.filter((x) => x !== d) }); saveConfig(); buildMenu(); } })),
+      ] },
+      { type: 'separator' },
+      { role: 'quit' },
+    ] },
+    { label: '&View', submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' },
+      { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
+  ]));
+}
+
+// A project file given to the program: ReVuzzJS.exe C:\songs\sprawl.revuzz
+function openFromArgs(argv, cwd = process.cwd()) {
+  const arg = proj.projectArg(argv);
+  if (arg) openProject(path.resolve(cwd, arg));
+}
+
 app.on('child-process-gone', (e, d) => { if (d.type === 'GPU') log(`GPU process ${d.reason}. If this keeps happening, try another graphics backend under Diagnostics.`); });
 
 // ---- control window requests ----------------------------------------------------------------
@@ -227,6 +497,11 @@ const handlers = {
   'reload-panels': () => showPanels({ reload: true }),
   'devtools': () => (panels ?? control)?.webContents.openDevTools({ mode: 'detach' }),
   'relaunch': () => { app.relaunch(); app.quit(); },
+  'project-open': () => { pickProject(); },
+  'project-save': () => { saveProject(); },
+  'project-save-as': () => { saveProjectAs(); },
+  'project-reload': () => { reloadProject(); },
+  'project-close': () => { closeProject(); },
 };
 for (const [name, fn] of Object.entries(handlers)) {
   ipcMain.handle(name, (e, arg) => {
@@ -238,18 +513,19 @@ for (const [name, fn] of Object.entries(handlers)) {
 // ---- app ------------------------------------------------------------------------------------
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', () => { if (control) { if (control.isMinimized()) control.restore(); control.focus(); } });
+  app.on('second-instance', (e, argv, cwd) => {
+    if (control) { if (control.isMinimized()) control.restore(); control.focus(); }
+    openFromArgs(argv, cwd);
+  });
   app.whenReady().then(async () => {
-    Menu.setApplicationMenu(Menu.buildFromTemplate([
-      { label: 'File', submenu: [{ role: 'quit' }] },
-      { label: 'View', submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' },
-        { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
-    ]));
     openControl();
+    showProject();
     for (const ev of ['display-added', 'display-removed']) screen.on(ev, push);
     log(`ReVuzzJS ${app.getVersion()} · Electron ${process.versions.electron} · settings in ${configFile}`);
     if (config.autostart) await startBridge();
     if (config.output.autoOpen && bridge?.running) openOutput();
+    openFromArgs(process.argv);
+    setInterval(syncProject, 1500);
   });
   app.on('before-quit', () => { quitting = true; });
   app.on('window-all-closed', () => app.quit());

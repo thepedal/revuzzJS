@@ -2,7 +2,8 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const REQUESTS = ['get-state', 'bridge-start', 'bridge-stop', 'set-config', 'output-open', 'output-close',
-  'output-fullscreen', 'open-browser', 'copy', 'devtools', 'relaunch', 'layout', 'reload-panels'];
+  'output-fullscreen', 'open-browser', 'copy', 'devtools', 'relaunch', 'layout', 'reload-panels',
+  'project-open', 'project-save', 'project-save-as', 'project-reload', 'project-close'];
 const NEWS = ['state', 'stats', 'log'];
 
 contextBridge.exposeInMainWorld('revuzzApp', {

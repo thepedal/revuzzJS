@@ -85,12 +85,16 @@ export const IMPORT_STORE = 'revuzzjs.revuzz.import';
 //   { kind: 'project', data }   a .revuzz scene file (any JSON with a Layers list)
 //   { kind: 'shader' }          a .frag
 //   { kind: 'image' }           a still image (an environment map or a texture)
-//   { kind: 'sidecar', hint }   ReVuzz's <project>.revuzz.nodes.json node-layout file, which holds no scene
+//   { kind: 'sidecar', hint }   ReVuzz's <project>.revuzz.nodes.json node-layout file, or the desktop app's
+//                               <project>.revuzz.revuzzjs.json routing file; neither holds a scene
 //   { kind: 'other' }           anything else (a ReVuzzJS preset, or not for us)
 export function classifyImport(name, text) {
   const lower = String(name).toLowerCase();
   if (lower.endsWith('.frag')) return { kind: 'shader' };
   if (IMAGE_EXT.test(lower)) return { kind: 'image' };
+  if (lower.endsWith('.revuzzjs.json')) {
+    return { kind: 'sidecar', hint: `${name} holds the routing the desktop app saved for a project. Open the project itself: ${name.slice(0, -'.revuzzjs.json'.length)}` };
+  }
   if (lower.endsWith('.nodes.json')) {
     return { kind: 'sidecar', hint: `${name} is ReVuzz's node-layout file, not the project. Pick ${name.slice(0, -'.nodes.json'.length)} instead` };
   }
