@@ -42,7 +42,7 @@ test('a project is read with the shaders and images it names', () => {
   assert.equal(JSON.parse(p.text).Layers.length, 6);                 // BOM dropped for the page
   assert.deepEqual(Object.keys(p.shaders).sort(), ['lib.frag', 'mine.frag']);
   assert.equal(p.shaders['mine.frag'], 'void main(){}');
-  assert.equal(path.basename(p.images['studio.hdr']), 'Studio.HDR');  // found by name, whatever its case
+  assert.equal(path.basename(p.images['studio.hdr']).toLowerCase(), 'studio.hdr');  // found whatever its case (Windows keeps the project's spelling)
   assert.deepEqual(p.missing.sort(), ['gone.frag', 'gone.png']);     // not built-ins, nor layers the port can't play, nor a video
   assert.equal(p.local.length, 2);                                   // the library shader is not the project's own
   assert.equal(p.routing, null);
