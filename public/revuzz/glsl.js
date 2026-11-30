@@ -55,9 +55,9 @@ export function fontChoice(header, texts, textParam) {
   return picked || textParam.font || '';
 }
 
-// Layer kinds the browser stack draws. Projectors and compute sims (simulate) are skipped: they need
-// depth maps and compute shaders this port doesn't have.
-export const SUPPORTED_KINDS = new Set(['generator', 'effect', 'camera', 'geometry', 'light']);
+// Layer kinds the browser stack draws. Compute sims (simulate) are skipped: they need compute
+// shaders, which WebGL doesn't have.
+export const SUPPORTED_KINDS = new Set(['generator', 'effect', 'camera', 'geometry', 'light', 'projector']);
 
 // Uniforms the stack sets on every layer, as ReVuzz's Layer.Apply and LayerStack do.
 export const STANDARD_UNIFORMS = new Set([
@@ -65,6 +65,10 @@ export const STANDARD_UNIFORMS = new Set([
   'uCamPos', 'uCamRight', 'uCamUp', 'uCamForward', 'uCamFov',
   'uLightPos', 'uSunDir', 'uMoonDir', 'uSunsetWarmth', 'uMoonPhase',
   'gAlbedo', 'gNormal', 'gMaterial', 'uHasScene', 'uSceneNormal',
+  // A projector layer's eye, source and depth map (stack.js drawProjector).
+  'uProjPos', 'uProjRight', 'uProjUp', 'uProjForward', 'uProjFov', 'uProjOpacity', 'uProjBlend',
+  'uPrevFrame', 'uHasSource', 'uSourceSize', 'uProjFrameAspect', 'uLightPass', 'uGAlbedo', 'uGNormal', 'uGMaterial',
+  'uProjDepth', 'uHasProjDepth', 'uProjDepthSize', 'uProjDepthAspect',
   // The master light's shadow maps (stack.js updateShadows).
   'uKeyShadowCube', 'uHasKeyShadow', 'uKeyShadowSize', 'uSunShadowMap', 'uSunShadowCaster', 'uSunShadowPos',
   'uSunShadowRight', 'uSunShadowUp', 'uSunShadowForward', 'uSunShadowFov', 'uSunShadowSize',

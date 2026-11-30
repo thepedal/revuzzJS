@@ -39,7 +39,7 @@ function setup() {
 
 test('a project is read with the shaders and images it names', () => {
   const { lib, file } = setup();
-  const p = proj.readProject(file, { libraryDirs: [lib], builtin: (n) => n === 'sky_ibl.frag' });
+  const p = proj.readProject(file, { libraryDirs: [lib], builtin: (n) => n === 'sky_ibl.frag' || n === 'projector.frag' });
   assert.equal(p.name, 'sprawl.revuzz');
   assert.equal(JSON.parse(p.text).Layers.length, 6);                 // BOM dropped for the page
   assert.deepEqual(Object.keys(p.shaders).sort(), ['lib.frag', 'mine.frag']);

@@ -8,8 +8,8 @@
 //       routing: { smooth, route: { '<layer>.<Param>': { src, gain, manual } } } }
 //
 // which holds what can be changed here: the panel's overrides of the project's params. Save As
-// copies the .revuzz byte for byte, so layers this port doesn't draw yet (projector and simulate
-// layers) come through untouched.
+// copies the .revuzz byte for byte, so layers this port doesn't draw yet (simulate layers) come
+// through untouched.
 
 import fs from 'node:fs';
 import path from 'node:path';

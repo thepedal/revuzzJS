@@ -191,3 +191,57 @@ export function sunShadowEye(sky, cameraTarget, range) {
       fov: 2 * Math.atan(range / SUN_EYE_DISTANCE) / RAD, roll: 0 },
   };
 }
+
+// ---- projector (ProjectorRig.cs) ----------------------------------------------------------------
+
+export const PROJ_ALBEDO = 0, PROJ_EMISSION = 1, PROJ_PLATE = 2, PROJ_LIGHT = 3;
+export const SRC_IMAGE = 0, SRC_AUX = 1, SRC_PREVIOUS = 2;
+export const OCC_OFF = 0, OCC_BAKED = 1, OCC_LIVE = 2;
+
+// v(name, fallback) reads the projector layer's live param.
+export function projectorSettings(v) {
+  const occRes = clamp(Math.round(v('uOccRes', 1)), 0, 2);
+  return {
+    mode: clamp(Math.round(v('uMode', 0)), PROJ_ALBEDO, PROJ_LIGHT),
+    source: clamp(Math.round(v('uSource', 0)), SRC_IMAGE, SRC_PREVIOUS),
+    occlusion: clamp(Math.round(v('uOcclusion', 0)), OCC_OFF, OCC_LIVE),
+    occSize: occRes === 0 ? 256 : occRes === 2 ? 1024 : 512,
+    occludersAll: v('uOccluders', 0) >= 0.5,
+    aspect: v('uAspect', 0),
+  };
+}
+
+// The projector's eye: the camera's orbit parameters, with no room clamp and no bob or dolly.
+// time: wall-clock seconds (the shake). bars: song position (the auto-orbit).
+export function projectorFromRig(v, time, bars) {
+  const az = (v('uAzimuth', 0.25) + v('uOrbitRate', 0) * bars) * TAU;
+  const el = v('uElevation', 10) * RAD;
+  const radius = Math.max(v('uRadius', 4), 1e-3);
+  const target = [v('uTargetX', 0), v('uTargetY', 1.3), v('uTargetZ', 0)];
+  let pos = add(target, scale(orbitDirection(az, el), radius));
+  const sh = v('uShake', 0);
+  if (sh !== 0) pos = add(pos, scale([Math.sin(time * 31.71 + 0.9), Math.sin(time * 27.37 + 2.3), Math.sin(time * 41.13 + 5.2)], sh));
+  return { position: pos, target, fov: clamp(v('uFov', 40), 1, 170), roll: v('uRoll', 0) };
+}
+
+// Width / height of the projected frame: the uAspect override when above 0, else the source's own
+// size, else 1:1 for a light with no image (a plain spot), else 16:9.
+export function projectorFrameAspect(override, srcW, srcH, lightNoImage) {
+  if (override > 0) return override;
+  if (lightNoImage) return 1;
+  if (srcW > 1 || srcH > 1) return srcW / Math.max(srcH, 1);
+  return 16 / 9;
+}
+
+// The depth map's size for a frame aspect: `longSide` on the long side.
+export function projectorDepthSize(aspect, longSide) {
+  aspect = clamp(aspect, 0.05, 20);
+  return aspect >= 1 ? [longSide, Math.max(1, Math.round(longSide / aspect))] : [Math.max(1, Math.round(longSide * aspect)), longSide];
+}
+
+// The bundled display-post shaders (tonemap, bloom), by file name. The previous-frame buffer a
+// projector can throw back into the scene is taken just below the first of them.
+export function isDisplayPost(shaderFile) {
+  const s = String(shaderFile).toLowerCase();
+  return s.startsWith('tonemap') || s === 'bloom.frag';
+}

@@ -100,3 +100,29 @@ test('the sun map eye sits up the light from a focus snapped to a grid', () => {
   assert.equal(sunShadowEye({ sun: [1, 0.01, 0], moon: [-1, -0.01, 0] }, [0, 0, 0], 12), null);         // both at the horizon
   assert.equal(sunShadowEye({ sun: [0, 0, 0], moon: [0, 0, 0] }, [0, 0, 0], 12), null);                 // no sun rig
 });
+
+// ---- projector ------------------------------------------------------------------------------------
+import { projectorSettings, projectorFromRig, projectorFrameAspect, projectorDepthSize, isDisplayPost } from '../public/revuzz/rigs.js';
+
+test('a projector\'s settings, eye and frame follow ProjectorRig', () => {
+  const v = (o) => (n, f) => o[n] ?? f;
+  assert.deepEqual(projectorSettings(v({})), { mode: 0, source: 0, occlusion: 0, occSize: 512, occludersAll: false, aspect: 0 });
+  assert.deepEqual(projectorSettings(v({ uMode: 3, uSource: 2.4, uOcclusion: 1, uOccRes: 0, uOccluders: 1, uAspect: 2 })),
+    { mode: 3, source: 2, occlusion: 1, occSize: 256, occludersAll: true, aspect: 2 });
+  // Defaults: azimuth a quarter turn (+Z), 10 degrees up, 4 away from (0, 1.3, 0).
+  const eye = projectorFromRig(v({}), 0, 0), c = Math.cos(10 * Math.PI / 180), s = Math.sin(10 * Math.PI / 180);
+  nearV(eye.position, [0, 1.3 + 4 * s, 4 * c]);
+  assert.deepEqual(eye.target, [0, 1.3, 0]);
+  assert.equal(eye.fov, 40);
+  nearV(projectorFromRig(v({ uOrbitRate: 1 }), 0, 0.25).position, [-4 * c, 1.3 + 4 * s, 0]);   // a quarter turn on after a quarter bar
+  assert.equal(projectorFromRig(v({ uFov: 500 }), 0, 0).fov, 170);
+  nearV(projectorFromRig(v({ uRadius: 200, uElevation: 0 }), 0, 0).position, [0, 1.3, 200]);  // no room clamp, unlike the camera
+
+  assert.equal(projectorFrameAspect(2, 640, 480, false), 2);            // the override wins
+  assert.equal(projectorFrameAspect(0, 640, 480, false), 640 / 480);
+  assert.equal(projectorFrameAspect(0, 0, 0, true), 1);                 // a light with no image: a plain spot
+  assert.equal(projectorFrameAspect(0, 1, 1, false), 16 / 9);           // nothing loaded yet
+  assert.deepEqual(projectorDepthSize(16 / 9, 512), [512, 288]);
+  assert.deepEqual(projectorDepthSize(0.5, 1024), [512, 1024]);
+  assert.deepEqual(['tonemap_agx.frag', 'Tonemap_ACES.frag', 'bloom.frag', 'bloom2.frag', 'vignette.frag'].map(isDisplayPost), [true, true, true, false, false]);
+});

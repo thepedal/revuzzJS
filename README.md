@@ -113,7 +113,7 @@ gain on any of the project's params, and the smoothing switch. So **Save never w
 file.** It writes only the `.revuzzjs.json` file beside it, which ReVuzz ignores, and the routing comes
 back when the project is opened again. **Save As** copies the `.revuzz` byte for byte, with ReVuzz's
 `.nodes.json` layout file and, into another folder, the project's own shaders, images and videos. Either way
-the parts of a project this port doesn't play yet (projector and simulate layers) stay exactly as ReVuzz wrote them. Routing saved for a param that
+the part of a project this port doesn't play yet (simulate layers) stay exactly as ReVuzz wrote them. Routing saved for a param that
 isn't on screen today, because its shader is missing, is kept too.
 
 A `*` beside the name means the routing has changes that aren't saved. Opening or closing a project
@@ -307,7 +307,17 @@ shadows too. Baked draws the maps again when the light, the sun, the camera's lo
 of geometry layers changes; Live draws them every frame (two cube faces a frame while the light is
 still). ReVuzz's Rebake button has no counterpart: after moving an object under Baked, press F5.
 
-Not yet supported: projector and simulate layers.
+**Projector layers** (`projector.frag`) work as in ReVuzz 2.14: a projector throws its image, video,
+aux buffer or the previous frame onto the geometry below it from its own eye. Albedo, Emission and
+Plate modes blend into the G-buffer by the layer's blend mode and opacity; Light mode adds a spot or
+gobo light into the master light's picture. Occlusion (Baked or Live) draws the projector's own depth
+map so nearer surfaces block the throw. The previous-frame source is taken just below the first
+tonemap or bloom layer, as in ReVuzz. ReVuzz's Snapshot, Grab view and Rebake are editing tools and
+have no counterpart here; a Snapshot saved by ReVuzz is an image file and plays like any other.
+Writing a projection needs the `OES_draw_buffers_indexed` WebGL extension, which desktop Chromium has;
+"why?" in the panel says so if a browser lacks it.
+
+Not yet supported: simulate layers.
 
 Starting a project:
 
