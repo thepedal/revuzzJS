@@ -49,21 +49,24 @@ body.drop #panel { outline: 2px dashed #7fd38a; }
 /* ?ui=dock: the desktop app's control window. The panel's sections become panes around a preview. */
 body.dock { display: grid; box-sizing: border-box; height: 100vh; padding: 8px; gap: 8px; background: #0b0d12;
   color-scheme: dark;
-  grid-template-columns: 340px minmax(0, 1fr) 250px;
-  grid-template-rows: minmax(120px, 52%) minmax(0, 1fr) auto;
-  grid-template-areas: "scene preview preview" "scene routing sources" "presets routing sources"; }
+  grid-template-columns: 310px minmax(0, 1fr);
+  grid-template-rows: minmax(120px, 58%) minmax(0, 1fr);
+  grid-template-areas: "side preview" "side routing"; }
 body.dock #gl { grid-area: preview; width: 100%; height: 100%; min-height: 0; border: 1px solid #2a2f3a; border-radius: 6px;
   box-sizing: border-box; background: #000; }
 body.dock #gl.off { opacity: 0.25; }
-body.dock #panel { display: contents; }
+/* The left column: project and scene (as tall as its content), presets, and sources with the rest.
+   main.js moves the routing pane out of it, to sit under the preview. */
+body.dock #panel { grid-area: side; position: static; width: auto; max-height: none; padding: 0; border: 0; border-radius: 0;
+  background: none; backdrop-filter: none; overflow: visible; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
 body.dock .pane { background: #10131a; border: 1px solid #2a2f3a; border-radius: 6px; padding: 6px 10px 8px;
   overflow-x: hidden; overflow-y: auto; min-height: 0; min-width: 0; }
 body.dock .pane > h2 { display: block; margin: 0 0 6px; font: inherit; font-weight: 600; letter-spacing: 0.08em;
   text-transform: uppercase; font-size: 11px; color: #7f8aa0; }
-body.dock #paneScene { grid-area: scene; }
+body.dock #paneScene { flex: 0 1 auto; max-height: 60%; }
 body.dock #paneRouting { grid-area: routing; }
-body.dock #panePresets { grid-area: presets; }
-body.dock #paneSources { grid-area: sources; }
+body.dock #panePresets { flex: none; }
+body.dock #paneSources { flex: 1 1 0; min-height: 70px; }
 body.dock #panel > footer { display: none; }
 body.dock header > strong { display: none; }
 body.dock header { flex-wrap: wrap; }
@@ -77,3 +80,14 @@ body.dock #sceneInfoDiag label { display: block; }
 body.dock.drop .pane { outline: 1px dashed #7fd38a; }
 body.dock #sources li.hint { white-space: normal; color: #6c7486; }
 body.dock #sceneInfoCheck { margin-top: 4px; }
+body.dock #sceneInfo { margin-bottom: 0; }
+body.dock #sceneInfo ul { max-height: 190px; overflow-y: auto; }
+body.dock #song { margin-bottom: 4px; }
+/* Under the preview the routing table has the width: longer names, bars and source menus. */
+body.dock #paneRouting td.name { width: 190px; max-width: 260px; }
+body.dock #paneRouting .bar { width: 100%; min-width: 120px; }
+body.dock #paneRouting td:nth-child(2) { width: 38%; }
+body.dock #paneRouting select { width: 100%; min-width: 200px; }
+body.dock #paneRouting td.gain { width: 56px; }
+body.dock #paneRouting td:last-child { width: 26px; }
+:root:has(body.dock) { color-scheme: dark; }
