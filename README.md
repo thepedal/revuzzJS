@@ -169,7 +169,7 @@ with a JSON `@revuzz` header. `public/revuzz/glsl.js` swaps the `#version` line 
 `#version 300 es` and a default precision, and that's the whole port. The 35 generators and effects
 (including feedback) compile as they are.
 
-`public/revuzz/stack.js` ports the forward half of ReVuzz's layer stack: each layer draws into a
+`public/revuzz/stack.js` ports ReVuzz's layer stack: each layer draws into a
 half-float target (its own history if it uses feedback), then ReVuzz's `composite.frag` blends it over
 the accumulator with the layer's blend mode and opacity, and `present.frag` puts the result on screen.
 Shaders work in linear HDR, so end a stack with `tonemap_agx.frag` or `tonemap_aces.frag`, as in ReVuzz.
@@ -195,9 +195,28 @@ back as authored:
 Each frame every param goes back to its base, then mappings run in project order, so the last mapping on
 a param wins, as in ReVuzz.
 
-Not yet supported: ReVuzz's 3D layers (geometry, light, camera, projector, simulate), textures, video
-and text slots, and automation tracks. Layers of those kinds are skipped with a note in the browser
-console.
+3D layers follow ReVuzz's deferred pipeline: a `camera` layer places the shared eye, `geometry` layers
+raymarch into a G-buffer (albedo, normal and hit distance, material, depth), and a `light` layer
+(`lighting.frag`) shades it. Image slots (`"textures"` in a header, such as the environment map of
+`sky_ibl.frag` and `lighting.frag`) take `.hdr`, `.exr`, `.png`, `.jpg` and `.webp` files: the panel
+names the files a project needs, and "add files…" or dropping them on the panel adds them. They are
+kept in the browser (IndexedDB), not uploaded anywhere.
+
+Not yet supported: shadow maps (the light pass uses its traced shadows), projector and simulate layers,
+video and text slots, and automation tracks.
+
+Starting a project:
+
+- Shaders are compiled before the first frame, one at a time, with progress in the panel. Large
+  raymarchers can take several seconds each on Windows.
+- The picture is drawn at 1280×720's worth of pixels and scaled to the window. `?res=1080` (a height)
+  or `?res=full` changes that, e.g. `http://localhost:8080/?res=1080#revuzz`.
+- If a project doesn't finish starting (the tab froze or was killed), it's put on hold on the next
+  visit, with a "try again" button, so the other scenes stay reachable.
+- A second after the first frames the renderer measures every layer's output. "why?" lists the result:
+  which layers draw something, which are black or contain NaNs, GL errors, shaders that failed to
+  compile, and missing browser features. The "show" menu next to it puts the picture after any one
+  layer, or a G-buffer target, on screen.
 
 To use your own project, import it from the panel (see [the scene](#revuzz-project)). To ship one with
 the page instead, copy the `.revuzz` file into `public/revuzz/projects/` and any shader it uses that isn't

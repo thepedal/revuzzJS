@@ -3,7 +3,8 @@
 //
 // What's used:     Layers[].Name, Shader, Kind, Blend, Opacity, Enabled, Feedback, ParamBases, ColorBases
 // Mappings and Mixers are read by mapping.js from the same file (parseProject returns it as `project`).
-// What's ignored:  Automation, textures, video and text slots, and projector and simulate layers.
+// Also used:      Layers[].Textures (image inputs, by file name; see media.js)
+// What's ignored:  Automation, video and text slots, and projector and simulate layers.
 
 import { SUPPORTED_KINDS } from './glsl.js';
 
@@ -18,6 +19,29 @@ export function blendCode(name) {
 export function shaderFile(ref) {
   const base = String(ref ?? '').split(/[\\/]/).pop();
   return /^[\w.-]+\.frag$/.test(base) ? base : null;
+}
+
+export const IMAGE_EXT = /\.(png|jpe?g|webp|bmp|hdr|exr)$/i;
+
+// "media\\sky.hdr" -> "sky.hdr"
+const baseName = (ref) => String(ref ?? '').split(/[\\/]/).pop();
+
+// A layer's image inputs, { sampler name: file name }. A video (or anything else that isn't a still
+// image) is left out; the legacy single Video slot is uVideo.
+function layerImages(l) {
+  const out = {};
+  const slots = { ...(l?.Video ? { uVideo: l.Video } : {}), ...(l?.Textures ?? {}) };
+  for (const [slot, ref] of Object.entries(slots)) {
+    const file = baseName(ref);
+    if (IMAGE_EXT.test(file)) out[slot] = file;
+  }
+  return out;
+}
+
+// The image file names a project's layers use.
+export function imageNames(text) {
+  try { return new Set(JSON.parse(text).Layers.flatMap((l) => Object.values(layerImages(l)))); }
+  catch { return new Set(); }
 }
 
 // Returns { layers: [...], skipped: [{ name, reason }], project }. Names are made unique, since routing
@@ -47,6 +71,7 @@ export function parseProject(json) {
       feedback: !!l.Feedback,
       bases: { ...(l.ParamBases ?? {}) },
       colors: { ...(l.ColorBases ?? {}) },
+      textures: layerImages(l),          // { uEnvMap: 'studio.hdr' }: image inputs, by file name
     });
   }
   return { layers, skipped, project: p };
@@ -59,11 +84,13 @@ export const IMPORT_STORE = 'revuzzjs.revuzz.import';
 // What a file picked in the import dialog is, from its name and text:
 //   { kind: 'project', data }   a .revuzz scene file (any JSON with a Layers list)
 //   { kind: 'shader' }          a .frag
+//   { kind: 'image' }           a still image (an environment map or a texture)
 //   { kind: 'sidecar', hint }   ReVuzz's <project>.revuzz.nodes.json node-layout file, which holds no scene
 //   { kind: 'other' }           anything else (a ReVuzzJS preset, or not for us)
 export function classifyImport(name, text) {
   const lower = String(name).toLowerCase();
   if (lower.endsWith('.frag')) return { kind: 'shader' };
+  if (IMAGE_EXT.test(lower)) return { kind: 'image' };
   if (lower.endsWith('.nodes.json')) {
     return { kind: 'sidecar', hint: `${name} is ReVuzz's node-layout file, not the project. Pick ${name.slice(0, -'.nodes.json'.length)} instead` };
   }

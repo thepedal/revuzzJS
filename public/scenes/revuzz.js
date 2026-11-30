@@ -10,6 +10,7 @@
 import { parseHeader, routableParams, missingUniforms } from '../revuzz/glsl.js';
 import { parseProject, readImport } from '../revuzz/project.js';
 import { createStack, fetchShader } from '../revuzz/stack.js';
+import { loadTexture } from '../revuzz/media.js';
 import { SongClock } from '../revuzz/rigs.js';
 import { MappingEngine, Waveforms, sources, ENABLE_PARAM, colorComponent, withComponent } from '../revuzz/mapping.js';
 
@@ -45,7 +46,17 @@ async function load() {
     let header, missing;
     try { header = parseHeader(src); missing = missingUniforms(src, header); }
     catch { skipped.push({ name: l.name, reason: `${l.shader} has a broken @revuzz header` }); continue; }
-    if (header.textures.length) notes.push(`${l.name}: image input ${header.textures.join(', ')} isn't loaded yet, so it reads as black`);
+    // Image inputs: the project names a file per slot; it has to be added like a shader.
+    l.images = {};
+    for (const slot of header.textures) {
+      const file = l.textures[slot];
+      if (!file) continue;                       // nothing picked in ReVuzz either: the slot stays empty
+      try {
+        const t = imported ? await loadTexture(file) : null;
+        if (t) l.images[slot] = t;
+        else { missingFiles.add(file); notes.push(`${l.name}: image ${file} hasn't been added, so ${slot} reads as black`); }
+      } catch (e) { notes.push(`${l.name}: ${file} couldn't be read (${e.message})`); }
+    }
     if (missing.length) notes.push(`${l.name}: ${missing.slice(0, 4).join(', ')}${missing.length > 4 ? ', …' : ''} not supplied yet`);
     layers.push(l);
   }
@@ -53,23 +64,44 @@ async function load() {
   return { name, layers, skipped, notes, missingFiles: [...missingFiles], total: parsed.layers.length + parsed.skipped.length, sources, engine: MappingEngine.fromProject(parsed.project) };
 }
 
+// The load guard. Starting a project compiles its shaders, and a heavy one can stall or kill the tab
+// on some machines. The flag below is set while a project starts and cleared once frames are
+// flowing (or the page is left normally), so if it's still there on the next visit the last start
+// never finished, and the project waits for "try again" instead of taking the page down again.
+const GUARD = 'revuzzjs.revuzz.loading';
+const stuck = localStorage.getItem(GUARD);
+addEventListener('pagehide', () => localStorage.removeItem(GUARD));
+
+// Internal resolution: 1280x720's worth of pixels unless ?res=<height> or ?res=full says otherwise.
+// Raymarched layers cost per pixel, and the picture is scaled up to the window.
+const resArg = new URLSearchParams(location.search).get('res');
+const maxPixels = resArg === 'full' ? Infinity : (Number(resArg) > 0 ? Number(resArg) : 720) ** 2 * 16 / 9;
+
 let project;
 try { project = await load(); } catch (e) {
   console.error('[revuzz] could not load the project:', e);
   project = { name: imported?.name ?? asked ?? 'demo.revuzz', layers: [], skipped: [], notes: [], missingFiles: [], total: 0, sources: null, engine: new MappingEngine(), error: e };
 }
 
-// For the panel: what loaded, and what was left out and why.
+const blocked = !project.error && stuck !== null && stuck === project.name;
+const summary = `${project.name}: ${project.layers.length} of ${project.total} layers drawn`;
+
+// For the panel: what loaded, and what was left out and why. main.js sets info.changed to hear of updates.
 export const info = {
   name: project.name,
   imported: !!imported,
   text: project.error ? `${project.name}: ${project.error.message}`
-    : `${project.name}: ${project.layers.length} of ${project.total} layers drawn`,
+    : blocked ? `${project.name} didn't finish starting last time, so it's on hold` : summary,
+  retry: blocked ? () => { localStorage.removeItem(GUARD); location.reload(); } : null,
+  diag: [],                                    // what the renderer measured (stack.probe)
+  views: [], setView() {},                     // look at one layer's output or the G-buffer
+  check() {},                                  // measure again
   skipped: project.skipped.map((s) => `${s.name}: ${s.reason}`),
   notes: project.notes,
   missingFiles: project.missingFiles,          // shaders to add with the panel's "add shaders…"
-  bad: !!project.error || project.layers.length === 0,
+  bad: !!project.error || blocked || project.layers.length === 0,
 };
+const tell = (change) => { Object.assign(info, change); info.changed?.(); };
 
 const label = (p) => p.name.replace(/^u/, '');
 const TARGETS = project.sources ? project.layers.flatMap((l) =>
@@ -95,10 +127,25 @@ export const routes = {
 };
 
 export function create(renderer) {
-  if (!project.sources) {
+  if (!project.sources || blocked) {
     return { resize() {}, render() { renderer.setRenderTarget(null); renderer.setClearColor(0x200000); renderer.clear(); }, dispose() {} };
   }
+  localStorage.setItem(GUARD, project.name);
   const stack = createStack(renderer, project.layers, project.sources);
+  let frames = 0, lost = false;
+  stack.prepare((done, of, name) => tell({ text: done < of ? `${project.name}: compiling shaders ${done + 1} of ${of} (${name})…` : summary }));
+  renderer.domElement.addEventListener('webglcontextlost', () => {
+    lost = true;
+    tell({ bad: true, text: `${project.name}: the browser dropped the graphics context (the GPU took too long). Reload to try again, or lower the resolution with ?res=360` });
+  });
+  async function check() {
+    const r = await stack.probe();
+    tell({
+      diag: [...stack.problems, ...r.lines], bad: r.black || r.nan || stack.problems.length > 0,
+      text: summary + (r.nan ? ' · picture has NaNs, see why?' : r.black ? ' · but the picture is black, see why?' : ''),
+    });
+  }
+  Object.assign(info, { views: stack.views, setView: (i) => stack.setView(i), check });
   const byName = Object.fromEntries(stack.layers.map((l) => [l.name, l]));
   const lfo = new Waveforms();
   const clock = new SongClock();
@@ -135,9 +182,14 @@ export function create(renderer) {
   return {
     resize(w, h) {
       const dpr = renderer.getPixelRatio();
-      stack.resize(w * dpr, h * dpr);
+      const k = Math.min(1, Math.sqrt(maxPixels / (w * dpr * h * dpr)));
+      stack.resize(w * dpr * k, h * dpr * k);
     },
     render(shown, ctx, router) {
+      if (!stack.ready || lost) { renderer.setRenderTarget(null); renderer.setClearColor(0x05070a); renderer.clear(); return; }
+      // Frames are flowing: the project is safe to start again next time. Then take stock once.
+      if (++frames === 3) localStorage.removeItem(GUARD);
+      if (frames === 20) check();
       for (const b of bases) {
         b.l.enabled = b.enabled;
         for (const f of b.floats) f.u.value = f.base;

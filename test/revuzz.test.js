@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseHeader, toWebGL2, declaredUniforms, missingUniforms, routableParams } from '../public/revuzz/glsl.js';
-import { parseProject, blendCode, classifyImport, readImport, writeImport, shaderNames, addShaders } from '../public/revuzz/project.js';
+import { parseProject, blendCode, classifyImport, readImport, writeImport, shaderNames, addShaders, imageNames } from '../public/revuzz/project.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const shaders = path.join(here, '..', 'public', 'revuzz', 'shaders');
@@ -102,4 +102,13 @@ test('import: only the shaders a project uses are kept', () => {
   assert.deepEqual(addShaders(imp, { 'kali2d.frag': 'k', 'unused.frag': 'u' }), ['kali2d.frag']);
   assert.deepEqual(imp.shaders, { 'old.frag': '0', 'kali2d.frag': 'k' });
   assert.equal(shaderNames('nope').size, 0);
+});
+
+test('import: image inputs are found by file name', () => {
+  const text = JSON.stringify({ Layers: [
+    { Name: 'sky', Shader: 'sky_ibl.frag', Kind: 'Generator', Textures: { uEnvMap: 'media\\studio.hdr' } },
+    { Name: 'v', Shader: 'videosource.frag', Kind: 'Generator', Video: 'clips/loop.mp4', Textures: { uTex: 'media/floor.PNG' } }] });
+  assert.deepEqual([...imageNames(text)], ['studio.hdr', 'floor.PNG']);
+  assert.deepEqual(parseProject(text).layers[0].textures, { uEnvMap: 'studio.hdr' });
+  assert.equal(classifyImport('studio.hdr', '').kind, 'image');
 });

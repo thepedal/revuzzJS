@@ -6,7 +6,7 @@
 <title>ReVuzzJS</title>
 <link rel="stylesheet" href="style.css">
 <script type="importmap">
-  { "imports": { "three": "/three/build/three.module.js" } }
+  { "imports": { "three": "/three/build/three.module.js", "three/addons/": "/three/examples/jsm/" } }
 </script>
 </head>
 <body>
@@ -22,13 +22,18 @@
   <div id="sceneInfo" hidden>
     <span id="sceneInfoText"></span>
     <button id="sceneInfoWhy" title="Show the layers that were left out">why?</button>
+    <button id="sceneInfoRetry" title="Start this project again" hidden>try again</button>
     <button id="sceneInfoDemo" title="Forget the imported project and show the demo">demo</button>
     <div id="sceneInfoMissing" hidden>
       <span></span>
-      <button id="shaderAdd" title="Pick the missing .frag files">add shaders…</button>
-      <button id="shaderAddDir" title="Pick the project's shaders folder; only the shaders this project uses are kept">add folder…</button>
-      <input type="file" id="shaderFile" accept=".frag" multiple hidden>
+      <button id="shaderAdd" title="Pick the missing shader and image files">add files…</button>
+      <button id="shaderAddDir" title="Pick the project folder (or a shader or media folder); only the files this project uses are kept">add folder…</button>
+      <input type="file" id="shaderFile" accept=".frag,.hdr,.exr,.png,.jpg,.jpeg,.webp,.bmp" multiple hidden>
       <input type="file" id="shaderDir" webkitdirectory hidden>
+    </div>
+    <div id="sceneInfoDiag" hidden>
+      <label>show <select id="sceneInfoView" name="view" title="Look at the picture after one layer, or at the G-buffer"></select></label>
+      <button id="sceneInfoCheck" title="Measure every layer's output again">check again</button>
     </div>
     <ul hidden></ul>
   </div>
@@ -49,7 +54,7 @@
       <button id="presetExport" title="Download the selected preset (or the current routing) as a .json file">export</button>
       <button id="presetExportAll" title="Download every preset in one .json file">export all</button>
       <button id="presetImport" title="Load presets from .json files, or a ReVuzz project: its .revuzz file, plus any of its own .frag shaders">import…</button>
-      <input type="file" id="presetFile" accept=".json,.revuzz,.frag,application/json" multiple hidden>
+      <input type="file" id="presetFile" accept=".json,.revuzz,.frag,.hdr,.exr,.png,.jpg,.jpeg,.webp,.bmp,application/json" multiple hidden>
     </div>
     <div id="presetMsg"></div>
   </fieldset>
