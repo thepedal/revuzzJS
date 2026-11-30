@@ -68,6 +68,9 @@ npm install
 npm run app
 ```
 
+The first `npm run app` fetches Electron itself if `npm install` left it out (newer npm versions
+don't run install scripts, and warn about `electron` instead).
+
 Or build an installer and a portable `.exe` into `dist/` with `npm run dist` (on Windows). Every pull
 request and every push to `main` also builds both on GitHub: open the run under **Actions > Windows
 app** and download **ReVuzzJS-windows** from its Artifacts. The build is not code-signed, so Windows

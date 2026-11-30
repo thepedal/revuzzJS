@@ -7,7 +7,7 @@
   "license": "GPL-3.0-or-later",
   "scripts": {
     "start": "node bridge.js",
-    "app": "electron .",
+    "app": "node app/launch.js",
     "fake": "node tools/fake-rebuzz.js",
     "test": "node --test test/*.test.js",
     "dist": "electron-builder --win --x64 --publish never"
