@@ -2,7 +2,8 @@
 // .revuzz scene file (imported from the panel, ?revuzz=<file>.revuzz, or the demo), fetches each
 // layer's .frag from public/revuzz/shaders/, runs the forward layers (generators, effects, feedback)
 // through a port of ReVuzz's layer stack, and plays the project's Mappings and Mixers with ReVuzz's
-// transform rules (public/revuzz/mapping.js), including the built-in lfo/* sources.
+// transform rules (public/revuzz/mapping.js), including the built-in lfo/* sources, and its keyframe
+// Automation tracks (public/revuzz/automation.js).
 //
 // Every float param is also a target in the routing panel, named "<layer>.<Param>". Routing one there
 // overrides the project for that param: it sweeps the param's declared [min, max] as the routed value
@@ -12,6 +13,7 @@ import { parseProject, readImport, isImage } from '../revuzz/project.js';
 import { createStack, fetchShader } from '../revuzz/stack.js';
 import { loadTexture } from '../revuzz/media.js';
 import { SongClock } from '../revuzz/rigs.js';
+import { AutomationEngine } from '../revuzz/automation.js';
 import { MappingEngine, Waveforms, sources, ENABLE_PARAM, colorComponent, withComponent } from '../revuzz/mapping.js';
 
 // Which project: ?revuzz=<file>.revuzz from public/revuzz/projects/, else one imported with the panel's
@@ -63,7 +65,7 @@ async function load() {
     layers.push(l);
   }
   for (const s of skipped) console.warn(`[revuzz] skipped layer ${s.name}: ${s.reason}`);
-  return { name, layers, skipped, notes, missingFiles: [...missingFiles], total: parsed.layers.length + parsed.skipped.length, sources, engine: MappingEngine.fromProject(parsed.project) };
+  return { name, layers, skipped, notes, missingFiles: [...missingFiles], total: parsed.layers.length + parsed.skipped.length, sources, engine: MappingEngine.fromProject(parsed.project), automation: AutomationEngine.fromProject(parsed.project) };
 }
 
 // The load guard. Starting a project compiles its shaders, and a heavy one can stall or kill the tab
@@ -83,7 +85,7 @@ const maxPixels = resArg === 'full' ? Infinity : (Number(resArg) > 0 ? Number(re
 let project;
 try { project = await load(); } catch (e) {
   console.error('[revuzz] could not load the project:', e);
-  project = { name: imported?.name ?? asked ?? 'demo.revuzz', layers: [], skipped: [], notes: [], missingFiles: [], total: 0, sources: null, engine: new MappingEngine(), error: e };
+  project = { name: imported?.name ?? asked ?? 'demo.revuzz', layers: [], skipped: [], notes: [], missingFiles: [], total: 0, sources: null, engine: new MappingEngine(), automation: new AutomationEngine(), error: e };
 }
 
 const blocked = !project.error && stuck !== null && stuck === project.name;
@@ -111,6 +113,8 @@ const TARGETS = project.sources ? project.layers.flatMap((l) =>
   routableParams(parseHeader(project.sources[l.shader])).map((p) => ({ t: `${l.name}.${label(p)}`, layer: l.name, p }))) : [];
 const mapped = project.engine.targets();
 const isMapped = (x) => mapped.has(`${x.layer}\0${x.p.name}`);
+const automated = project.automation.targets();
+const isAutomated = (x) => automated.has(`${x.layer}\0${x.p.name}`);
 
 // No auto-routing: the project's mappings drive the params, and the panel is for overrides.
 // What the panel shows for a target: the param name always in full, the layer name cut to fit.
@@ -125,7 +129,7 @@ export const routes = {
   targets: TARGETS.map((x) => x.t),
   display: Object.fromEntries(TARGETS.map((x) => [x.t, shown(x)])),
   help: Object.fromEntries(TARGETS.map((x) => [x.t, `${x.t}: ${x.p.desc ?? ''} (${x.p.min}–${x.p.max})`])),
-  note: Object.fromEntries(TARGETS.filter(isMapped).map((x) => [x.t, 'project mapping'])),
+  note: Object.fromEntries(TARGETS.filter((x) => isMapped(x) || isAutomated(x)).map((x) => [x.t, isAutomated(x) ? 'project automation' : 'project mapping'])),
   defaults: {},
 };
 
@@ -202,7 +206,11 @@ export function create(renderer) {
       lfo.tick(ctx.dt);
       const src = sources(ctx.vals, lfo);
       project.engine.autoDiscoverPending(src);
+      // uBeat / uBar, the automation tracks and the camera and sun rigs run on the song clock's
+      // running totals, as in ReVuzz.
+      clock.update((a) => ctx.vals.get(a));
       project.engine.evaluate(src, ctx.dt, apply);
+      project.automation.evaluate(clock.beats, apply);      // keyframes win over a mapping on the same param
       // Panel overrides win over the project, per param.
       for (const x of TARGETS) {
         const u = byName[x.layer].uniforms[x.p.name];
@@ -211,8 +219,6 @@ export function create(renderer) {
         // Otherwise show where the project has put the param, so the panel's bars follow its mappings.
         else shown[x.t] = Math.min(1, Math.max(0, (u.value - x.p.min) / (x.p.max - x.p.min)));
       }
-      // uBeat / uBar and the camera and sun rigs run on the song clock's running totals, as in ReVuzz.
-      clock.update((a) => ctx.vals.get(a));
       for (const m of media) m.update?.(ctx.time);          // animated .gif / .webp inputs step by the clock
       stack.render({ time: ctx.time, beat: clock.beats, bar: clock.bars });
     },

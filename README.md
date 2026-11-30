@@ -114,7 +114,7 @@ file.** It writes only the `.revuzzjs.json` file beside it, which ReVuzz ignores
 back when the project is opened again. **Save As** copies the `.revuzz` byte for byte, with ReVuzz's
 `.nodes.json` layout file and, into another folder, the project's own shaders, images and videos. Either way
 the parts of a project this port doesn't play yet (shadow maps, projector and simulate layers, text
-slots, automation tracks) stay exactly as ReVuzz wrote them. Routing saved for a param that
+slots) stay exactly as ReVuzz wrote them. Routing saved for a param that
 isn't on screen today, because its shader is missing, is kept too.
 
 A `*` beside the name means the routing has changes that aren't saved. Opening or closing a project
@@ -268,6 +268,13 @@ back as authored:
 Each frame every param goes back to its base, then mappings run in project order, so the last mapping on
 a param wins, as in ReVuzz.
 
+A project's keyframe **automation tracks** play too (`public/revuzz/automation.js`): each is sampled at
+the song position in beats, with Hold, Linear or Smooth between keys, either as a timeline that holds at
+its ends or as a loop every N beats that blends across the seam. Tracks run after the mappings, so a
+keyframed param wins over a mapping on it; a source set in the panel still wins over both. The song
+position is the running beat count ReVuzz's song clock builds from `/rebuzz/song/beat`: it runs while
+ReBuzz plays, stops when it stops, and goes back to 0 when the song is started from the top.
+
 3D layers follow ReVuzz's deferred pipeline: a `camera` layer places the shared eye, `geometry` layers
 raymarch into a G-buffer (albedo, normal and hit distance, material, depth), and a `light` layer
 (`lighting.frag`) shades it. Image slots (`"textures"` or `"video"` in a header, such as the environment
@@ -285,7 +292,7 @@ desktop app plays a video straight from disk; in a browser it is copied into the
 an image. An animated `.gif` or `.webp` plays too.
 
 Not yet supported: shadow maps (the light pass uses its traced shadows), projector and simulate layers,
-text slots, and automation tracks.
+and text slots.
 
 Starting a project:
 

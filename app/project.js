@@ -9,7 +9,7 @@
 //
 // which holds what can be changed here: the panel's overrides of the project's params. Save As
 // copies the .revuzz byte for byte, so layers, slots and tracks this port doesn't draw yet (shadow
-// maps, projector and simulate layers, text inputs, automation) come through untouched.
+// maps, projector and simulate layers, text inputs) come through untouched.
 
 import fs from 'node:fs';
 import path from 'node:path';

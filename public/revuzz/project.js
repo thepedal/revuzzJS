@@ -2,9 +2,10 @@
 // and keep the layers this browser port can draw. No DOM or three.js here, so it can be unit tested.
 //
 // What's used:     Layers[].Name, Shader, Kind, Blend, Opacity, Enabled, Feedback, ParamBases, ColorBases
-// Mappings and Mixers are read by mapping.js from the same file (parseProject returns it as `project`).
+// Mappings and Mixers are read by mapping.js, and Automation by automation.js, from the same file
+// (parseProject returns it as `project`).
 // Also used:      Layers[].Textures and Video (image and video inputs, by file name; see media.js)
-// What's ignored:  Automation, text slots, and projector and simulate layers.
+// What's ignored:  text slots, and projector and simulate layers.
 
 import { SUPPORTED_KINDS } from './glsl.js';
 
