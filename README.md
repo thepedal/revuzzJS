@@ -71,10 +71,14 @@ npm run app
 The first `npm run app` fetches Electron (about 100 MB, once), so it takes a minute. Tested with
 Node 22 and Node 26.
 
-Or build an installer and a portable `.exe` into `dist/` with `npm run dist` (on Windows). Every pull
+On Windows you do not need Node at all: download the installer (`ReVuzzJS-Setup`) or the portable
+`.exe` from the [latest release](https://github.com/thepedal/revuzzJS/releases/latest). The build is
+not code-signed, so Windows SmartScreen asks before the first run ("More info", then "Run anyway").
+
+To build both yourself, run `npm run dist` (on Windows), which writes them into `dist/`. Every pull
 request and every push to `main` also builds both on GitHub: open the run under **Actions > Windows
-app** and download **ReVuzzJS-windows** from its Artifacts. The build is not code-signed, so Windows
-SmartScreen asks before the first run ("More info", then "Run anyway").
+app** and download **ReVuzzJS-windows** from its Artifacts. A push to `main` that changes the version
+in `package.json` publishes them as a new release.
 
 - **Project** and the **File** menu: open and save ReVuzz projects as files on disk. See
   [Project files](#project-files).
