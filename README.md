@@ -81,6 +81,12 @@ SmartScreen asks before the first run ("More info", then "Run anyway").
 - **Bridge**: Start/Stop, the OSC and page ports, packets per second, who is sending, and the page's
   addresses for a browser on this computer or another one on the network. The bridge starts with the
   app unless you untick that. Windows Firewall asks once, because the bridge listens on the network.
+  A browser opened on one of those addresses follows the control window: it shows the same scene,
+  routing and project, and changes with them. The app sends it the open project with its shaders
+  and images (only the files that project uses), and it plays videos and loads fonts from the app.
+  That replaces whatever project that browser had imported on this address. Add `?follow=0` to the
+  address for a page of its own, as under `npm start`. A project dropped on the control window
+  rather than opened with File > Open is followed too, without its images.
 - **Output window**: only the picture, titled `ReVuzzJS Output` for an OBS Window Capture. Pick the
   monitor, the window size, fullscreen (`F11`, `Esc` leaves), and how much detail a ReVuzz project is
   drawn with. It follows the scene, routing, presets and project chosen in the control window, and

@@ -1,3 +1,4 @@
+import { LIVE, parseLive } from './live.js';        // first: a browser following the desktop app takes its project in here
 import * as THREE from 'three';
 import { decodePacket } from './osc.js';
 import { Router, SONG, short } from './routing.js';
@@ -15,7 +16,9 @@ import { putMedia, clearMedia } from './revuzz/media.js';
 // ?follow=1   the desktop app's output window: it saves nothing, and takes the scene, the routing
 //             and project imports from the control window as that one saves them (storage events).
 const QUERY = new URLSearchParams(location.search);
-const DOCK = QUERY.get('ui') === 'dock', FOLLOW = QUERY.get('follow') === '1';
+//             (none)      a browser on the page the desktop app serves follows it too: see live.js.
+//                         ?follow=0 keeps the page its own.
+const DOCK = QUERY.get('ui') === 'dock', FOLLOW = QUERY.get('follow') === '1' || !!LIVE;
 document.body.classList.toggle('dock', DOCK);
 const RELOAD_STORE = 'revuzzjs.sync.reload';
 
@@ -41,7 +44,7 @@ let leaving = false;
 const persist = () => { if (!FOLLOW && !leaving) localStorage.setItem(cur.store, JSON.stringify(router.save())); };
 const persistAll = () => { if (!FOLLOW && !leaving) for (const s of SCENES) localStorage.setItem(s.store, JSON.stringify(s.router.save())); };
 
-const fromHash = SCENES.findIndex((s) => s.id === location.hash.slice(1));
+const fromHash = LIVE ? -1 : SCENES.findIndex((s) => s.id === location.hash.slice(1));   // following: the app's scene, not the address's
 let cur = SCENES[fromHash >= 0 ? fromHash : Math.max(0, SCENES.findIndex((s) => s.id === localStorage.getItem(SCENE_STORE)))];
 let router = cur.router;
 
@@ -53,6 +56,7 @@ function connect() {
   ws.binaryType = 'arraybuffer';
   ws.onopen = () => setStatus('bridge connected, waiting for OSC', 'warn');
   ws.onmessage = (e) => {
+    if (typeof e.data === 'string') { onLive(e.data); return; }   // the desktop app's state; OSC is binary
     packets++;
     const now = performance.now();
     let grew = false;
@@ -421,7 +425,7 @@ function updatePanel(shown) {
   }
   if ($status.className !== 'bad') {
     if (router.stale) setStatus(router.lastRx ? 'OSC stopped' : 'bridge connected, waiting for OSC', 'warn');
-    else setStatus(`receiving · ${pps} pkt/s`, 'ok');
+    else setStatus(`receiving · ${pps} pkt/s` + (LIVE ? ' · following the app' : ''), 'ok');
   }
 }
 
@@ -456,6 +460,8 @@ if (QUERY.get('panel') === '0' && !DOCK) document.getElementById('panel').classL
 // whole GPU to the output window.
 const PREVIEW_STORE = 'revuzzjs.app.preview';
 let preview = true;
+const BOOT = Date.now();
+let liveSent = '';
 if (DOCK) {
   document.getElementById('sourcesBox').open = true;
   document.querySelector('#sceneInfoDiag label').firstChild.textContent = 'preview the picture after a layer ';
@@ -477,6 +483,16 @@ if (DOCK) {
     // What is loaded, and the ReVuzz scene's routing as the panel has it now.
     state: () => ({ project: readImport(localStorage)?.name ?? null, routing: REVUZZ.router.save(), targets: REVUZZ.router.targets }),
     projectText: () => readImport(localStorage)?.text ?? null,
+    // For browsers that follow the app (live.js): the scene and every scene's routing as JSON, or
+    // null if that is what the last call returned. boot: changes when this page loads again.
+    live() {
+      const text = JSON.stringify({ boot: BOOT, project: readImport(localStorage)?.name ?? null, scene: cur.id,
+        stores: Object.fromEntries(SCENES.map((s) => [s.store, s.router.save()])) });
+      if (text === liveSent) return null;
+      return (liveSent = text);
+    },
+    // The project as stored here, for one imported in the panel (the app has no file to read).
+    projectCopy: () => readImport(localStorage),
     // base: where the bridge serves { name, text, shaders, images: [name], routing } and the images.
     // keep: hold on to the shaders and images already stored (Save As of what is on screen).
     async open(base, { keep = false } = {}) {
@@ -509,9 +525,20 @@ if (DOCK) {
     },
   };
 }
-// Output window: follow what the control window saves. Both are the same origin, so its writes
-// to localStorage arrive here as storage events.
-if (FOLLOW) addEventListener('storage', (e) => {
+// Following. The output window follows what the control window saves: both are the same origin, so
+// its writes to localStorage arrive here as storage events. A browser outside the app is sent the
+// same things by the bridge (onLive below).
+function followScene(id) {
+  const i = SCENES.findIndex((s) => s.id === id);
+  if (i >= 0 && SCENES[i] !== cur) setScene(i);
+}
+function followRouting(store, routing) {
+  const s = SCENES.find((x) => x.store === store);
+  if (!s || !routing) return;
+  try { s.router.load(routing); } catch { return; }
+  if (s === cur) { $smooth.checked = router.smooth; buildRoutes(); }
+}
+if (FOLLOW && !LIVE) addEventListener('storage', (e) => {
   if (e.storageArea !== localStorage) return;
   if (e.key === RELOAD_STORE) {
     // A project was imported or dropped. Start a moment after the control window, so two shader
@@ -519,16 +546,31 @@ if (FOLLOW) addEventListener('storage', (e) => {
     setTimeout(() => { location.hash = '#revuzz'; location.reload(); }, 1200);
     return;
   }
-  if (e.key === SCENE_STORE) {
-    const i = SCENES.findIndex((s) => s.id === e.newValue);
-    if (i >= 0 && SCENES[i] !== cur) setScene(i);
+  if (e.key === SCENE_STORE) { followScene(e.newValue); return; }
+  if (!e.newValue) return;
+  try { followRouting(e.key, JSON.parse(e.newValue)); } catch {}
+});
+// A browser following the desktop app: the app's state, sent when it changes and on connecting.
+// Another project means a reload, which takes it in (live.js); so does an app that has only just
+// started, for a page that was open before it.
+let liveReload = 0, liveText = '';
+function onLive(text) {
+  if (DOCK || QUERY.get('follow') === '1' || QUERY.get('follow') === '0' || text === liveText) return;
+  const state = parseLive(text);
+  if (!state || liveReload) return;
+  liveText = text;
+  if (!LIVE) {                                                // at most once in ten seconds, should the app's copy not load
+    if (Date.now() - Number(sessionStorage.getItem('revuzzjs.live.retry') ?? 0) < 10000) return;
+    sessionStorage.setItem('revuzzjs.live.retry', String(Date.now()));
+  }
+  if (!LIVE || (state.project?.id ?? '') !== (LIVE.project?.id ?? '')) {
+    liveReload = setTimeout(() => location.reload(), 1200);   // after the control window, as above
     return;
   }
-  const s = SCENES.find((x) => x.store === e.key);
-  if (!s || !e.newValue) return;
-  try { s.router.load(JSON.parse(e.newValue)); } catch { return; }
-  if (s === cur) { $smooth.checked = router.smooth; buildRoutes(); }
-});
+  followScene(state.scene);
+  for (const [store, routing] of Object.entries(state.stores ?? {})) followRouting(store, routing);
+}
+if (LIVE?.error) console.warn('[live] could not take in the app\'s project:', LIVE.error);
 
 // ---- frame loop ---------------------------------------------------------------------------
 setScene(SCENES.indexOf(cur));
