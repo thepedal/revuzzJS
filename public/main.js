@@ -446,7 +446,8 @@ const PREVIEW_STORE = 'revuzzjs.app.preview';
 let preview = true;
 if (DOCK) {
   document.getElementById('sourcesBox').open = true;
-  document.querySelector('#sceneInfoDiag label').firstChild.textContent = 'layers (click one to preview the picture after it) ';
+  document.querySelector('#sceneInfoDiag label').firstChild.textContent = 'preview the picture after a layer ';
+  document.body.append(document.getElementById('paneRouting'));   // out of the left column, to sit under the preview
   const $preview = document.getElementById('preview');
   document.getElementById('previewBox').hidden = false;
   preview = $preview.checked = localStorage.getItem(PREVIEW_STORE) !== '0';
