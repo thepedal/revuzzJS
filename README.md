@@ -113,8 +113,7 @@ gain on any of the project's params, and the smoothing switch. So **Save never w
 file.** It writes only the `.revuzzjs.json` file beside it, which ReVuzz ignores, and the routing comes
 back when the project is opened again. **Save As** copies the `.revuzz` byte for byte, with ReVuzz's
 `.nodes.json` layout file and, into another folder, the project's own shaders, images and videos. Either way
-the parts of a project this port doesn't play yet (shadow maps, projector and simulate layers, text
-slots, automation tracks) stay exactly as ReVuzz wrote them. Routing saved for a param that
+the parts of a project this port doesn't play yet (some simulate layers) stay exactly as ReVuzz wrote them. Routing saved for a param that
 isn't on screen today, because its shader is missing, is kept too.
 
 A `*` beside the name means the routing has changes that aren't saved. Opening or closing a project
@@ -268,6 +267,13 @@ back as authored:
 Each frame every param goes back to its base, then mappings run in project order, so the last mapping on
 a param wins, as in ReVuzz.
 
+A project's keyframe **automation tracks** play too (`public/revuzz/automation.js`): each is sampled at
+the song position in beats, with Hold, Linear or Smooth between keys, either as a timeline that holds at
+its ends or as a loop every N beats that blends across the seam. Tracks run after the mappings, so a
+keyframed param wins over a mapping on it; a source set in the panel still wins over both. The song
+position is the running beat count ReVuzz's song clock builds from `/rebuzz/song/beat`: it runs while
+ReBuzz plays, stops when it stops, and goes back to 0 when the song is started from the top.
+
 3D layers follow ReVuzz's deferred pipeline: a `camera` layer places the shared eye, `geometry` layers
 raymarch into a G-buffer (albedo, normal and hit distance, material, depth), and a `light` layer
 (`lighting.frag`) shades it. Image slots (`"textures"` or `"video"` in a header, such as the environment
@@ -284,8 +290,51 @@ with no sound. ReVuzz decodes video with ffmpeg; here the browser does, so it pl
 desktop app plays a video straight from disk; in a browser it is copied into the page's storage like
 an image. An animated `.gif` or `.webp` plays too.
 
-Not yet supported: shadow maps (the light pass uses its traced shadows), projector and simulate layers,
-text slots, and automation tracks.
+**Text inputs** work as in ReVuzz: a `"type": "text"` param (the `uText` of `text3d.frag`) holds typed
+words, which are baked into a distance-field texture for the shader, in the font the layer's font
+param picks. The words and the font pick come from the project's `TextValues`. The font file is looked
+for as ReVuzz does: by name, else the first `.ttf` in a `fonts` folder, in the project's folder and
+then in each folder under **Shader and Media Folders** (so add ReVuzz's `shaders` folder there if your
+fonts live in its `fonts`). In a browser, add the `.ttf` with "add files…". With no font to be found
+the words are drawn in the system's sans-serif, and the panel says so; ReVuzz draws nothing then.
+ReVuzz rasterises glyphs with stb_truetype and this port with the browser's canvas, on the same
+layout, so letter edges can differ by a fraction of a pixel.
+
+**Shadow maps** follow ReVuzz 2.14: with **Shadow map** on the light layer set to Baked or Live, the
+geometry layers are drawn again from the key light (six faces of a cube) and, with the sun on, from the
+sun or moon, and `lighting.frag` reads those maps, so things off screen and behind the camera cast
+shadows too. Baked draws the maps again when the light, the sun, the camera's look-at point or the set
+of geometry layers changes; Live draws them every frame (two cube faces a frame while the light is
+still). ReVuzz's Rebake button has no counterpart: after moving an object under Baked, press F5.
+
+**Projector layers** (`projector.frag`) work as in ReVuzz 2.14: a projector throws its image, video,
+aux buffer or the previous frame onto the geometry below it from its own eye. Albedo, Emission and
+Plate modes blend into the G-buffer by the layer's blend mode and opacity; Light mode adds a spot or
+gobo light into the master light's picture. Occlusion (Baked or Live) draws the projector's own depth
+map so nearer surfaces block the throw. The previous-frame source is taken just below the first
+tonemap or bloom layer, as in ReVuzz. ReVuzz's Snapshot, Grab view and Rebake are editing tools and
+have no counterpart here; a Snapshot saved by ReVuzz is an image file and plays like any other.
+Writing a projection needs the `OES_draw_buffers_indexed` WebGL extension, which desktop Chromium has;
+"why?" in the panel says so if a browser lacks it.
+
+**Simulate layers** run ReVuzz's agent simulations. ReVuzz keeps the agents in a storage buffer and
+steps them with the compute shader the layer's header names; WebGL has no compute shaders, so
+`public/revuzz/sim.js` keeps the agents in float textures and rewrites the compute rule into a fragment
+shader that draws each agent's next state. The rule's own code runs as written (your `.comp` file is
+read from disk beside its `.frag`, or added with "add files…"); only the buffer access is swapped. All
+six of ReVuzz's substrates are ported: the trail field (`physarum.frag`), `"sim": "particles"`
+(`particles.frag`), `"sim": "pointcloud"` (`pointcloud3d.frag`, `scenesense.frag`),
+`"sim": "scenecollide"` (`scenecollide.frag`), `"sim": "flock"` (`flock.frag`, `flock_scene.frag`) and
+`"sim": "fluid"` (`fluid.frag`). All but the first two keep their points in the world, draw them
+through the scene camera, and let the rule read the geometry layers below it. Flock and fluid rules
+find their neighbours in a grid of bins; ReVuzz fills it on the GPU, and here the agents' positions are
+read back and binned in JavaScript each frame, which costs a GPU round trip. A rule sees the other agents as they were before the step, and agents are seeded
+at random as in ReVuzz, so a run never matches ReVuzz agent for agent, only in behaviour.
+
+A simulate layer whose header names an `"sdf"` file (`scenecollide_sdf.frag`, `flock_sdf.frag` with
+`scene_map.comp`) also gets ReVuzz's 3D distance volume: the file's `map(p)` is drawn into a 128 cubed
+texture that the rule samples as `uSceneSDF`. It is redrawn only when a param it reads changes, or every
+frame if it reads `uTime`.
 
 Starting a project:
 

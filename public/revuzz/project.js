@@ -2,11 +2,13 @@
 // and keep the layers this browser port can draw. No DOM or three.js here, so it can be unit tested.
 //
 // What's used:     Layers[].Name, Shader, Kind, Blend, Opacity, Enabled, Feedback, ParamBases, ColorBases
-// Mappings and Mixers are read by mapping.js from the same file (parseProject returns it as `project`).
+// Mappings and Mixers are read by mapping.js, and Automation by automation.js, from the same file
+// (parseProject returns it as `project`).
 // Also used:      Layers[].Textures and Video (image and video inputs, by file name; see media.js)
-// What's ignored:  Automation, text slots, and projector and simulate layers.
+// Also used:      Layers[].TextValues (the words of a text param and the font picked; see text.js)
+// Nothing a layer holds is ignored; a simulate layer whose substrate isn't ported is left out by the scene.
 
-import { SUPPORTED_KINDS } from './glsl.js';
+import { SUPPORTED_KINDS, headerFiles } from './glsl.js';
 
 // ReVuzz BlendMode codes, as composite.frag reads them from uBlend.
 export const BLEND = { normal: 0, add: 1, multiply: 2, screen: 3 };
@@ -43,6 +45,21 @@ function layerMedia(l) {
   return out;
 }
 
+const strings = (o) => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).filter(([, v]) => typeof v === 'string'));
+
+// Fonts: a text layer's font pick is a file name among its TextValues.
+export const FONT_EXT = /\.(ttf|otf|ttc)$/i;
+export const AUTO_FONT = 'font:auto';                 // where the page keeps "the first .ttf found"
+
+// { named: the font files a project's text layers pick, any: whether it has text layers at all }.
+export function fontNames(text) {
+  try {
+    const values = JSON.parse(text).Layers.flatMap((l) => Object.values(strings(l?.TextValues)));
+    const layers = JSON.parse(text).Layers.filter((l) => l?.TextValues && typeof l.TextValues === 'object');
+    return { named: new Set(values.map(baseName).filter((v) => FONT_EXT.test(v))), any: layers.length > 0 };
+  } catch { return { named: new Set(), any: false }; }
+}
+
 // The image and video file names a project's layers use.
 export function mediaNames(text) {
   try { return new Set(JSON.parse(text).Layers.flatMap((l) => Object.values(layerMedia(l)))); }
@@ -76,6 +93,7 @@ export function parseProject(json) {
       feedback: !!l.Feedback,
       bases: { ...(l.ParamBases ?? {}) },
       colors: { ...(l.ColorBases ?? {}) },
+      texts: strings(l.TextValues),      // { uText: 'REVUZZ', uFont: 'Inter.ttf' }: text params and font picks
       textures: layerMedia(l),           // { uEnvMap: 'studio.hdr' }: image and video inputs, by file name
     });
   }
@@ -95,7 +113,7 @@ export const IMPORT_STORE = 'revuzzjs.revuzz.import';
 //   { kind: 'other' }           anything else (a ReVuzzJS preset, or not for us)
 export function classifyImport(name, text) {
   const lower = String(name).toLowerCase();
-  if (lower.endsWith('.frag')) return { kind: 'shader' };
+  if (lower.endsWith('.frag') || lower.endsWith('.comp')) return { kind: 'shader' };
   if (MEDIA_EXT.test(lower)) return { kind: 'image' };
   if (lower.endsWith('.revuzzjs.json')) {
     return { kind: 'sidecar', hint: `${name} holds the routing the desktop app saved for a project. Open the project itself: ${name.slice(0, -'.revuzzjs.json'.length)}` };
@@ -129,13 +147,16 @@ export function shaderNames(text) {
 }
 
 // Merge picked shaders into an import, keeping only the ones its project uses, so that picking a whole
-// shaders folder doesn't fill the browser's storage. Returns the names that were added.
+// shaders folder doesn't fill the browser's storage: the layers' .frag files, and the files those name
+// in their headers (a simulate layer's compute rule). Returns the names that were added.
 export function addShaders(imp, frags) {
   const wanted = shaderNames(imp.text), added = [];
-  for (const [name, src] of Object.entries(frags)) {
-    if (!wanted.has(name)) continue;
-    imp.shaders[name] = src;
+  const take = (name) => {
+    if (!(name in frags) || added.includes(name)) return;
+    imp.shaders[name] = frags[name];
     added.push(name);
-  }
+  };
+  for (const name of Object.keys(frags)) if (wanted.has(name)) take(name);
+  for (const name of [...wanted]) for (const f of headerFiles(imp.shaders[name] ?? '')) take(f);
   return added;
 }

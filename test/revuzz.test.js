@@ -40,7 +40,7 @@ test('every shipped shader needs only params and standard uniforms', () => {
   for (const f of fs.readdirSync(shaders).filter((x) => x.endsWith('.frag'))) {
     if (f === 'composite.frag' || f === 'present.frag') continue;
     const src = read(f), h = parseHeader(src);
-    assert.ok(['generator', 'effect', 'camera', 'geometry', 'light'].includes(h.kind), `${f}: ${h.kind}`);
+    assert.ok(['generator', 'effect', 'camera', 'geometry', 'light', 'projector'].includes(h.kind), `${f}: ${h.kind}`);
     assert.deepEqual(missingUniforms(src, h), [], f);
   }
 });
@@ -50,7 +50,7 @@ test('reads a .revuzz project and keeps forward layers', () => {
     Version: 1,
     Layers: [
       { Name: 'sky', Shader: 'sky.frag', Kind: 'Generator', Blend: 'Normal' },
-      { Name: 'room', Shader: 'projector.frag', Kind: 'Projector' },
+      { Name: 'room', Shader: 'holo.frag', Kind: 'Hologram' },
       { Name: 'sky', Shader: 'trails.frag', Kind: 'Generator', Blend: 'Add', Feedback: true, ParamBases: { uDecay: 0.9 } },
       { Name: 'bad', Shader: 'pedal_pack_01/aux_producers/x.frag', Kind: 'Effect' },
     ],

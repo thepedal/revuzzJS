@@ -10,7 +10,7 @@ const HEADER = /\/\*@revuzz([\s\S]*?)\*\//;
 // Fixed plumbing shaders (composite.frag, present.frag) have none; they get an empty header.
 export function parseHeader(src) {
   const m = HEADER.exec(src);
-  if (!m) return { kind: null, feedback: false, aux: false, auxMip: false, blend: 'normal', params: [], textures: [] };
+  if (!m) return { kind: null, feedback: false, aux: false, auxMip: false, blend: 'normal', compute: '', agents: 0, grid: 0, sim: '', sdf: '', params: [], textures: [] };
   const h = JSON.parse(m[1]);
   return {
     kind: h.kind ?? null,
@@ -18,6 +18,13 @@ export function parseHeader(src) {
     aux: !!h.aux,          // an invisible precompute: drawn to its own buffer, read by a later layer as uAux
     auxMip: !!h.auxMip,    // that buffer tiles (repeat wrap) and is mipmapped
     blend: String(h.blend ?? 'normal').toLowerCase(),
+    // Simulate layers (sim.js): the compute rule's file, the agent count, the field size, and which
+    // substrate runs it ('' or "field" is physarum's).
+    compute: typeof h.compute === 'string' ? h.compute : '',
+    agents: Number.isInteger(h.agents) ? h.agents : 0,
+    grid: Number.isInteger(h.grid) ? h.grid : 0,
+    sim: typeof h.sim === 'string' ? h.sim : '',
+    sdf: typeof h.sdf === 'string' ? h.sdf : '',
     params: Array.isArray(h.params) ? h.params : [],
     // Image and video inputs. Each also gets a float <name>Linear: 1 for an HDR image.
     textures: textureSlots(h),
@@ -36,17 +43,46 @@ function textureSlots(h) {
   return out;
 }
 
-// Layer kinds the browser stack draws. Projectors and compute sims (simulate) are skipped: they need
-// depth maps and compute shaders this port doesn't have.
-export const SUPPORTED_KINDS = new Set(['generator', 'effect', 'camera', 'geometry', 'light']);
+// The typed-string params of a header ("type": "text"): each is baked to a distance-field texture and
+// bound to the sampler of the same name (text.js). { name, default, font, px }.
+export function textParams(header) {
+  return header.params.filter((p) => p.type === 'text' && typeof p.name === 'string').map((p) => ({
+    name: p.name, default: typeof p.default === 'string' ? p.default : '',
+    font: typeof p.font === 'string' ? p.font : '',
+    px: Number.isInteger(p.sdfPx) ? p.sdfPx : Number.isInteger(p.px) ? p.px : 0,
+  }));
+}
+
+// The font a layer's text bakes in (Layer.EffectiveFontName): what its font-select param holds
+// (texts: the project's TextValues for the layer), else the text param's own "font", else '' for
+// the first .ttf found.
+export function fontChoice(header, texts, textParam) {
+  const fp = header.params.find((p) => p.type === 'font');
+  const picked = fp ? (typeof texts?.[fp.name] === 'string' ? texts[fp.name] : (typeof fp.default === 'string' ? fp.default : '')) : '';
+  return picked || textParam.font || '';
+}
+
+// Layer kinds the browser stack draws. A simulate layer is drawn when its substrate is one sim.js
+// has (the scene checks that once the shader's header is read).
+export const SUPPORTED_KINDS = new Set(['generator', 'effect', 'camera', 'geometry', 'light', 'projector', 'simulate']);
+
+// The other files a shader's header names: a simulate layer's compute rule and its SDF map.
+export function headerFiles(src) {
+  try { const h = parseHeader(src); return [h.compute, h.sdf].map((f) => String(f).split(/[\\/]/).pop()).filter((f) => /^[\w.-]+\.(comp|frag|glsl)$/.test(f)); }
+  catch { return []; }
+}
 
 // Uniforms the stack sets on every layer, as ReVuzz's Layer.Apply and LayerStack do.
 export const STANDARD_UNIFORMS = new Set([
   'uTime', 'uBeat', 'uBar', 'uResolution', 'uPrevious', 'uFeedback', 'uAux', 'uHasAux',
   'uCamPos', 'uCamRight', 'uCamUp', 'uCamForward', 'uCamFov',
   'uLightPos', 'uSunDir', 'uMoonDir', 'uSunsetWarmth', 'uMoonPhase',
-  'gAlbedo', 'gNormal', 'gMaterial', 'uHasScene', 'uSceneNormal',
-  // Shadow maps aren't ported; the stack reports "none" and the light pass uses its traced shadows.
+  'gAlbedo', 'gNormal', 'gMaterial', 'uHasScene', 'uSceneNormal', 'uField',
+  // A projector layer's eye, source and depth map (stack.js drawProjector).
+  'uProjPos', 'uProjRight', 'uProjUp', 'uProjForward', 'uProjFov', 'uProjOpacity', 'uProjBlend',
+  'uPrevFrame', 'uHasSource', 'uSourceSize', 'uProjFrameAspect', 'uLightPass', 'uGAlbedo', 'uGNormal', 'uGMaterial',
+  'uProjDepth', 'uHasProjDepth', 'uProjDepthSize', 'uProjDepthAspect',
+  // The master light's shadow maps (stack.js updateShadows).
   'uKeyShadowCube', 'uHasKeyShadow', 'uKeyShadowSize', 'uSunShadowMap', 'uSunShadowCaster', 'uSunShadowPos',
   'uSunShadowRight', 'uSunShadowUp', 'uSunShadowForward', 'uSunShadowFov', 'uSunShadowSize',
 ]);

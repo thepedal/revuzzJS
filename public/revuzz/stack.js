@@ -12,11 +12,21 @@
 // Targets are half-float like ReVuzz's RGBA16F, so shaders work in linear HDR and a tonemap layer
 // (tonemap_agx.frag / tonemap_aces.frag) at the top of the stack does the display encode, as in ReVuzz.
 //
-// Not ported: shadow maps (the light pass is told there are none and falls back to its traced
-// shadows), projectors, compute sims, and text inputs.
+//   projector : a decal, drawn at its place among the geometry layers: it reads the surfaces drawn so
+//               far, throws its image on them from its own eye and blends that into the G-buffer.
+//               In Light mode it is added into the master light's picture instead, as a spot light
+//   shadows   : before the master light draws, its shadow maps are brought up to date: the geometry
+//               layers drawn again from the key light (six faces of a cube) and from the sun or moon
+//
+//   simulate  : before a simulate layer draws, its agents are stepped (sim.js) and the field they
+//               leave is handed to its shader as uField; then it composites like a generator
 import * as THREE from 'three';
 import { parseHeader, toWebGL2, VERTEX } from './glsl.js';
-import { cameraBasis, cameraFromRig, fallbackCamera, lightPosition, fallbackLight, skyFromRig, noSky } from './rigs.js';
+import { createSim } from './sim.js';
+import { cameraBasis, cameraFromRig, fallbackCamera, lightPosition, fallbackLight, skyFromRig, noSky,
+  shadowSettings, cubeFaceEye, sunShadowEye, SHADOW_OFF, SHADOW_LIVE, FACES_PER_LIVE_FRAME,
+  projectorSettings, projectorFromRig, projectorFrameAspect, projectorDepthSize, isDisplayPost,
+  PROJ_EMISSION, PROJ_PLATE, PROJ_LIGHT, SRC_AUX, SRC_PREVIOUS, OCC_OFF, OCC_LIVE } from './rigs.js';
 
 const BASE = new URL('./shaders/', import.meta.url);
 
@@ -130,11 +140,13 @@ export function createStack(renderer, layers, sources) {
     uSunsetWarmth: 1, uMoonPhase: 0.5,
     gAlbedo: gbuffer?.textures[0] ?? null, gNormal: gbuffer?.textures[1] ?? null, gMaterial: gbuffer?.textures[2] ?? null,
     uHasScene: gbuffer ? 1 : 0,
-    // No shadow maps yet: the light pass falls back to its traced shadows.
+    // The master light's shadow maps (updateShadows). With none, the light pass uses its traced shadows.
     // Every sampler a shader declares needs a value here, even an empty one: samplers left out all
     // sit on texture unit 0, and WebGL refuses to draw with a 2D and a cube sampler on one unit.
     uHasKeyShadow: 0, uKeyShadowSize: 1, uSunShadowCaster: 0, uSunShadowSize: 1, uSunShadowFov: 1,
     uKeyShadowCube: null, uSunShadowMap: null,
+    uSunShadowPos: new THREE.Vector3(), uSunShadowRight: new THREE.Vector3(), uSunShadowUp: new THREE.Vector3(),
+    uSunShadowForward: new THREE.Vector3(),
   });
 
   const live = layers.map((l) => {
@@ -142,7 +154,7 @@ export function createStack(renderer, layers, sources) {
     const header = parseHeader(src);
     // Header params are this layer's own; a param named like a shared uniform (the light layer's
     // uSunsetWarmth) wins, as it does in ReVuzz.
-    const uniforms = { ...shared, ...wrap({ uPrevious: null, uFeedback: null, uAux: null, uHasAux: 0, uSceneNormal: null }) };
+    const uniforms = { ...shared, ...wrap({ uPrevious: null, uFeedback: null, uAux: null, uHasAux: 0, uSceneNormal: null, uField: null }) };
     for (const p of header.params) {
       if (p.type === 'color') {
         const c = l.colors[p.name] ?? p.default ?? [1, 1, 1];
@@ -155,6 +167,19 @@ export function createStack(renderer, layers, sources) {
     for (const t of header.textures) {
       uniforms[t] = { value: l.images?.[t]?.texture ?? null };
       uniforms[t + 'Linear'] = { value: l.images?.[t]?.linear ?? 0 };
+    }
+    // Text inputs (text.js): the baked words, on the sampler named after the text param.
+    for (const p of header.params) {
+      if (p.type === 'text') uniforms[p.name] = { value: l.images?.[p.name]?.texture ?? null };
+    }
+    // A projector's own eye, source and depth map, set per draw (drawProjector).
+    if (l.kind === 'projector') {
+      Object.assign(uniforms, wrap({
+        uProjPos: new THREE.Vector3(), uProjRight: new THREE.Vector3(), uProjUp: new THREE.Vector3(), uProjForward: new THREE.Vector3(),
+        uProjFov: 1, uProjOpacity: 1, uProjBlend: 0, uPrevFrame: null, uHasSource: 0, uSourceSize: new THREE.Vector2(1, 1),
+        uProjFrameAspect: 16 / 9, uLightPass: 0, uGAlbedo: null, uGNormal: null, uGMaterial: null,
+        uProjDepth: null, uHasProjDepth: 0, uProjDepthSize: new THREE.Vector2(1, 1), uProjDepthAspect: 1,
+      }));
     }
     const feedback = l.feedback || header.feedback;
     // An aux producer draws into its own buffer and is never composited; a tiling one repeats and is mipmapped.
@@ -169,14 +194,26 @@ export function createStack(renderer, layers, sources) {
     const mat = l.kind === 'camera' ? null
       : l.kind === 'geometry' ? material(src, uniforms, { depthTest: true, depthWrite: true, depthFunc: THREE.LessDepth }, l.name)
       : material(src, uniforms, {}, l.name);
+    // Light mode draws the projector a second time, added into the light layer's picture with its
+    // alpha left alone.
+    const lightMat = l.kind !== 'projector' ? null : material(src, uniforms, {
+      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+      blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor }, l.name);
     return {
-      ...l, header, feedback, aux, uniforms, mat,
+      ...l, header, feedback, aux, uniforms, mat, lightMat, depth: null, sim: null,
       consumesAux: !aux && (l.kind === 'effect' || l.kind === 'geometry') && /\buAux\b/.test(src),
       readsScene: l.kind === 'geometry' && /\buSceneNormal\b/.test(src),
       hist: feedback && mat ? [target(w, h), target(w, h)] : null,
     };
   });
-  const targets = () => [...acc, scratch, ...(gbuffer ? [gbuffer] : []), ...(snapshot ? [snapshot] : []),
+  let prevFrame = null;                   // the picture before display post, for a projector that throws it back
+  // Simulate layers: build each one's agents and field. One that can't be built is left out.
+  for (const l of live) {
+    if (l.kind !== 'simulate') continue;
+    try { l.sim = createSim({ THREE, renderer, vertex: VERTEX }, l.header, l.compute, l.name, Math.random, l.sdfMap ?? null); }
+    catch (e) { problems.push(`${l.name}: the simulation couldn't be set up (${e.message})`); failed.add(l.name); }
+  }
+  const targets = () => [...acc, scratch, ...(gbuffer ? [gbuffer] : []), ...(snapshot ? [snapshot] : []), ...(prevFrame ? [prevFrame] : []),
     ...live.flatMap((l) => [...(l.hist ?? []), ...(l.aux ? [l.aux] : [])])];
 
   const reader = (l) => (name, fallback) => {
@@ -189,6 +226,234 @@ export function createStack(renderer, layers, sources) {
     quad.material = mat;
     renderer.setRenderTarget(rt);
     renderer.render(scene, camera);
+  }
+
+  // ---- shadow maps for the master light (ShadowMaps.cs, LayerStack.UpdateShadowMaps) --------------
+  // A shadow map is the geometry layers drawn again from the light's eye into a private G-buffer;
+  // the hit distance along that eye's rays (the normal target's alpha) is what the light pass reads.
+  // It is kept in 32-bit float so the bias can stay small.
+  const preciseType = ext('EXT_color_buffer_float') ? THREE.FloatType : THREE.HalfFloatType;
+  function shadowTarget(n) {
+    const t = gbufferTarget(n, n);
+    t.textures[1].type = preciseType;
+    return t;
+  }
+  // { size, face, cube, sun, key: {...bake key}, sunKey, nextFace, keyValid, sunValid, caster, counts }
+  let shadows = null;
+  function releaseShadows() {
+    if (!shadows) return;
+    shadows.face.dispose(); shadows.cube.dispose(); shadows.sun?.dispose();
+    shadows = null;
+  }
+  const setCamera = (b) => {
+    shared.uCamPos.value.fromArray(b.position); shared.uCamRight.value.fromArray(b.right);
+    shared.uCamUp.value.fromArray(b.up); shared.uCamForward.value.fromArray(b.forward);
+    shared.uCamFov.value = b.fov;
+  };
+  // Draw every enabled geometry layer into `rt` (n x n) from another eye (RenderGeometryFromEye). The
+  // camera is only uniforms, so the shaders need nothing new. A layer that reads the geometry below it
+  // sees none here, the state it already falls back from.
+  function renderGeometryFromEye(rt, eye, n, m = n, end = live.length) {
+    setCamera(cameraBasis(eye));
+    shared.uResolution.value.set(n, m);
+    renderer.setRenderTarget(rt);
+    renderer.setClearColor(0x000000, 0);
+    renderer.clear(true, true, false);
+    for (const g of live.slice(0, end)) {
+      if (!g.enabled || g.kind !== 'geometry' || g.aux || !g.mat || failed.has(g.name)) continue;
+      const below = g.uniforms.uSceneNormal.value;
+      g.uniforms.uSceneNormal.value = null;
+      draw(g.mat, rt);
+      g.uniforms.uSceneNormal.value = below;
+    }
+  }
+  const same = (a, b) => !!a && !!b && a.every((x, i) => Math.abs(x - b[i]) < 1e-4);
+  // Called right before the master light draws. pose: the scene camera. Leaves the shared camera
+  // uniforms and uResolution as it found them.
+  function updateShadows(l, pose, basis, lightPos, sky) {
+    const cfg = shadowSettings(reader(l));
+    if (cfg.mode === SHADOW_OFF) {
+      releaseShadows();
+      shared.uHasKeyShadow.value = 0; shared.uSunShadowCaster.value = 0;
+      shared.uKeyShadowCube.value = null; shared.uSunShadowMap.value = null;
+      return;
+    }
+    const n = cfg.size, isLive = cfg.mode === SHADOW_LIVE;
+    if (shadows && shadows.size !== n) releaseShadows();
+    shadows ??= {
+      size: n, face: shadowTarget(n), sun: null, nextFace: 0, keyValid: false, sunValid: false, caster: 0, keyRenders: 0, sunRenders: 0,
+      cube: new THREE.WebGLCubeRenderTarget(n, { type: preciseType, format: THREE.RGBAFormat, depthBuffer: false,
+        generateMipmaps: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }),
+    };
+    const sh = shadows;
+    // Which geometry layers take part and whether each is on. Their params aren't in it: they move
+    // every frame for anything animated, and Live is the mode for that.
+    const sig = live.filter((g) => g.kind === 'geometry' && !g.aux).map((g) => `${g.name}:${g.enabled ? 1 : 0}`).join('|');
+
+    // Key light: a cube around uLightPos. Live with the light still: two faces a frame, in turn.
+    const keyStale = !sh.keyValid || sh.keySig !== sig || !same(sh.keyPos, lightPos);
+    if (isLive || keyStale) {
+      let first = 0, count = 6;
+      if (!keyStale) { first = sh.nextFace; count = FACES_PER_LIVE_FRAME; sh.nextFace = (sh.nextFace + count) % 6; } else sh.nextFace = 0;
+      for (let k = 0; k < count; k++) {
+        const f = (first + k) % 6;
+        renderGeometryFromEye(sh.face, cubeFaceEye(lightPos, f), n);
+        copy.uniforms.uTex.value = sh.face.textures[1];
+        quad.material = copy;
+        renderer.setRenderTarget(sh.cube, f);
+        renderer.render(scene, camera);
+      }
+      sh.keyPos = [...lightPos]; sh.keySig = sig; sh.keyValid = true; sh.keyRenders++;
+    }
+
+    // Sun or moon: one far-perspective map around where the camera looks.
+    const sun = cfg.sunEnabled ? sunShadowEye(sky, pose.target, cfg.sunRange) : null;
+    if (sun) {
+      sh.sun ??= shadowTarget(n);
+      const stale = !sh.sunValid || sh.sunSig !== sig || Math.abs(cfg.sunRange - sh.sunRange) > 1e-4
+        || !same(sh.sunPos, sun.eye.position) || !same(sh.sunFocus, sun.focus);
+      if (isLive || stale) {
+        renderGeometryFromEye(sh.sun, sun.eye, n);
+        sh.sunPos = [...sun.eye.position]; sh.sunFocus = [...sun.focus]; sh.sunRange = cfg.sunRange; sh.sunSig = sig;
+        sh.sunValid = true; sh.sunRenders++;
+      }
+      const b = cameraBasis(sun.eye);
+      shared.uSunShadowPos.value.fromArray(b.position); shared.uSunShadowRight.value.fromArray(b.right);
+      shared.uSunShadowUp.value.fromArray(b.up); shared.uSunShadowForward.value.fromArray(b.forward);
+      shared.uSunShadowFov.value = b.fov;
+      shared.uSunShadowSize.value = n;
+      shared.uSunShadowMap.value = sh.sun.textures[1];
+    } else sh.sunValid = false;
+    sh.caster = sun && sh.sunValid ? sun.caster : 0;
+
+    shared.uHasKeyShadow.value = sh.keyValid ? 1 : 0;
+    shared.uKeyShadowCube.value = sh.cube.texture;
+    shared.uKeyShadowSize.value = n;
+    shared.uSunShadowCaster.value = sh.caster;
+    if (!sh.caster) shared.uSunShadowMap.value = null;
+    setCamera(basis);
+    shared.uResolution.value.set(w, h);
+  }
+
+  // ---- projector layers (LayerStack.cs, ProjectorRig.cs, ProjectorDepth.cs) -----------------------
+  // Writing a projection into the G-buffer needs a different blend and write mask on each of its
+  // three targets, which WebGL2 has only as an extension (desktop Chromium has it).
+  const indexed = renderer.extensions.get('OES_draw_buffers_indexed');
+  if (!indexed && layers.some((l) => l.kind === 'projector')) {
+    problems.push("this browser can't blend into one G-buffer target at a time (OES_draw_buffers_indexed is off), so projector layers only work in Light mode");
+  }
+  const texSize = (tex) => {
+    const i = tex?.image;
+    return i ? [i.videoWidth || i.width || 1, i.videoHeight || i.height || 1] : [1, 1];
+  };
+  const snapshotScene = () => {
+    snapshot ??= target(w, h);
+    snapshot.texture.minFilter = snapshot.texture.magFilter = THREE.NearestFilter;
+    copy.uniforms.uTex.value = gbuffer.textures[1];
+    draw(copy, snapshot);
+    return snapshot.texture;
+  };
+  const lights = [];                      // Light-mode projectors waiting for the master light this frame
+
+  // What a projector samples this frame (ResolveProjectorSource): { kind, has, w, h, aspect }.
+  function projectorSource(l, cfg, auxProducer) {
+    let has, sw = 1, shh = 1;
+    if (cfg.source === SRC_AUX) { has = !!auxProducer; if (has) { sw = w; shh = h; } }
+    else if (cfg.source === SRC_PREVIOUS) { has = !!prevFrame?.filled; sw = w; shh = h; }
+    else { [sw, shh] = texSize(l.uniforms.uVideo?.value); has = sw > 1 || shh > 1; if (!has) sw = shh = 1; }
+    const light = cfg.mode === PROJ_LIGHT;
+    return { kind: cfg.source, has, w: sw, h: shh, aspect: projectorFrameAspect(cfg.aspect, has ? sw : 0, has ? shh : 0, light && !has) };
+  }
+
+  // The projector's own depth map, for occlusion (UpdateProjectorDepth): the geometry it can be
+  // blocked by, drawn from its eye. Baked: drawn again when the eye, the size or the layer set changes.
+  function projectorDepth(l, index, cfg, eye, aspect) {
+    const [dw, dh] = projectorDepthSize(aspect, cfg.occSize);
+    const end = cfg.occludersAll ? live.length : index;
+    const sig = `${cfg.occludersAll}|` + live.slice(0, end).filter((g) => g.kind === 'geometry' && !g.aux).map((g) => `${g.name}:${g.enabled ? 1 : 0}`).join('|');
+    const d = (l.depth ??= { target: gbufferTarget(dw, dh), valid: false, renders: 0 });
+    if (d.w !== dw || d.h !== dh) { d.target.setSize(dw, dh); d.w = dw; d.h = dh; d.valid = false; }
+    const key = [...eye.position, ...eye.target, eye.fov, eye.roll];
+    if (cfg.occlusion === OCC_LIVE || !d.valid || d.sig !== sig || !same(d.key, key)) {
+      renderGeometryFromEye(d.target, eye, dw, dh, end);
+      d.key = key; d.sig = sig; d.valid = true; d.renders++;
+    }
+    return d;
+  }
+  const releaseDepth = (l) => { l.depth?.target.dispose(); l.depth = null; };
+
+  // Set a projector's per-draw uniforms (Layer.Apply's projector part and SetProjectorDrawUniforms).
+  function projectorUniforms(l, eye, src, lightPass, depth) {
+    const u = l.uniforms, b = cameraBasis(eye);
+    u.uProjPos.value.fromArray(b.position); u.uProjRight.value.fromArray(b.right);
+    u.uProjUp.value.fromArray(b.up); u.uProjForward.value.fromArray(b.forward);
+    u.uProjFov.value = b.fov;
+    u.uProjOpacity.value = l.opacity; u.uProjBlend.value = l.blend;
+    u.uPrevFrame.value = src.kind === SRC_PREVIOUS && prevFrame ? prevFrame.texture : null;
+    u.uHasSource.value = src.has ? 1 : 0;
+    u.uSourceSize.value.set(src.w, src.h);
+    u.uProjFrameAspect.value = src.aspect;
+    u.uLightPass.value = lightPass ? 1 : 0;
+    u.uHasProjDepth.value = depth ? 1 : 0;
+    u.uProjDepth.value = depth ? depth.target.textures[1] : null;
+    u.uProjDepthSize.value.set(depth?.w ?? 1, depth?.h ?? 1);
+    u.uProjDepthAspect.value = depth ? depth.w / Math.max(depth.h, 1) : 1;
+    // The G-buffer is read only by the light pass. While the projection is being written into it,
+    // these must not point at it, or the draw reads and writes the same textures.
+    u.uGAlbedo.value = lightPass ? gbuffer.textures[0] : null;
+    u.uGNormal.value = lightPass ? gbuffer.textures[1] : null;
+    u.uGMaterial.value = lightPass ? gbuffer.textures[2] : null;
+  }
+
+  // Draw the projection into the G-buffer (BeginProjectorWrites .. EndProjectorWrites):
+  //   albedo    rgb blended by the layer's blend mode, alpha (AO) kept
+  //   normal    never written
+  //   material  kept, except alpha with MAX (Emission) or blue with MIN (Plate's unlit mark)
+  function writeProjection(l, mode) {
+    const x = indexed;
+    x.colorMaskiOES(0, true, true, true, false);
+    x.colorMaskiOES(1, false, false, false, false);
+    x.colorMaskiOES(2, false, false, mode === PROJ_PLATE, mode === PROJ_EMISSION);
+    x.enableiOES(gl.BLEND, 0);
+    x.blendEquationiOES(0, gl.FUNC_ADD);
+    if (l.blend === 1) x.blendFunciOES(0, gl.ONE, gl.ONE);
+    else if (l.blend === 3) x.blendFunciOES(0, gl.ONE, gl.ONE_MINUS_SRC_COLOR);
+    else if (l.blend === 2) x.blendFunciOES(0, gl.DST_COLOR, gl.ZERO);
+    else x.blendFunciOES(0, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    x.disableiOES(gl.BLEND, 1);
+    if (mode === PROJ_EMISSION || mode === PROJ_PLATE) {
+      x.enableiOES(gl.BLEND, 2);
+      x.blendEquationiOES(2, mode === PROJ_PLATE ? gl.MIN : gl.MAX);
+    } else x.disableiOES(gl.BLEND, 2);
+    draw(l.mat, gbuffer);
+    for (let i = 0; i < 3; i++) {
+      x.colorMaskiOES(i, true, true, true, true);
+      x.disableiOES(gl.BLEND, i);
+      x.blendEquationiOES(i, gl.FUNC_ADD);
+      x.blendFunciOES(i, gl.ONE, gl.ZERO);
+    }
+    renderer.resetState();                // three keeps its own record of the blend state: start it afresh
+  }
+
+  // A projector at its place in the stack. Returns a line for the diagnostics.
+  function drawProjector(l, index, auxProducer, time, bar, basis) {
+    const cfg = projectorSettings(reader(l));
+    const eye = projectorFromRig(reader(l), time, bar);
+    const src = projectorSource(l, cfg, auxProducer);
+    let depth = null;
+    if (cfg.occlusion !== OCC_OFF) {
+      depth = projectorDepth(l, index, cfg, eye, src.aspect);
+      setCamera(basis);
+      shared.uResolution.value.set(w, h);
+    } else releaseDepth(l);
+    const what = `${['albedo', 'emission', 'plate', 'light'][cfg.mode]} from ${['its image', 'an aux buffer', 'the previous frame'][cfg.source]}`
+      + (src.has ? ` (${src.w}×${src.h})` : ', which is empty') + (depth ? `, depth map ${depth.w}×${depth.h} drawn ${depth.renders}` : '');
+    if (cfg.mode === PROJ_LIGHT) { lights.push({ l, eye, src, depth }); return what; }
+    if (!indexed) return what + ': not drawn (see above)';
+    l.uniforms.uSceneNormal.value = snapshotScene();          // the geometry below this projector
+    projectorUniforms(l, eye, src, false, depth);
+    writeProjection(l, cfg.mode);
+    return what;
   }
 
   // Boil a buffer down to PROBE_N x PROBE_N bytes and say what's in it.
@@ -239,7 +504,8 @@ export function createStack(renderer, layers, sources) {
     // (ANGLE turns them into HLSL), and compiling them inside the first frame freezes the tab.
     async prepare(onProgress) {
       const mats = [
-        ...live.filter((l) => l.mat).map((l) => ({ name: l.name, mat: l.mat, rt: l.kind === 'geometry' ? gbuffer : scratch })),
+        ...live.filter((l) => l.mat).map((l) => ({ name: l.name, mat: l.mat, rt: (l.kind === 'geometry' || l.kind === 'projector') && gbuffer ? gbuffer : scratch })),
+        ...live.filter((l) => l.lightMat).map((l) => ({ name: l.name, mat: l.lightMat, rt: scratch })),
         { name: 'composite', mat: composite, rt: scratch }, { name: 'copy', mat: copy, rt: scratch },
         { name: 'probe', mat: probeMat, rt: probeRT }, { name: 'debug', mat: debugMat, rt: null },
         { name: 'present', mat: present, rt: null },
@@ -285,7 +551,8 @@ export function createStack(renderer, layers, sources) {
       // Shared engine state, from the first camera layer and the light layer that carries the rig.
       const camLayer = live.find((l) => l.kind === 'camera');
       const lightLayer = live.find((l) => l.kind === 'light' && isParam(l, 'uKeyAz'));
-      const cam = cameraBasis(camLayer ? cameraFromRig(reader(camLayer), time, bar) : fallbackCamera());
+      const pose = camLayer ? cameraFromRig(reader(camLayer), time, bar) : fallbackCamera();
+      const cam = cameraBasis(pose);
       const light = lightLayer ? lightPosition(reader(lightLayer)) : fallbackLight();
       const sky = lightLayer ? skyFromRig(reader(lightLayer), (n) => isParam(lightLayer, n), bar) : noSky();
       shared.uTime.value = time; shared.uBeat.value = beat; shared.uBar.value = bar;
@@ -308,11 +575,40 @@ export function createStack(renderer, layers, sources) {
       // Pair aux producers and consumers by order of appearance among enabled layers, as ReVuzz does.
       const producers = live.filter((l) => l.enabled && l.aux);
       let consumer = 0;
+      lights.length = 0;
+      // A projector whose source is Previous needs the picture from before display post kept.
+      const needsPrev = live.some((l) => l.enabled && l.kind === 'projector' && projectorSettings(reader(l)).source === SRC_PREVIOUS);
+      if (!needsPrev && prevFrame) { prevFrame.dispose(); prevFrame = null; }
+      let prevTaken = false, index = -1;
       for (const l of live) {
+        index++;
+        if (needsPrev && !prevTaken && l.enabled && isDisplayPost(l.shader)) {
+          if (!prevFrame) { prevFrame = target(w, h); prevFrame.filled = false; }
+          copy.uniforms.uTex.value = acc[0].texture;
+          draw(copy, prevFrame);
+          prevFrame.filled = true; prevTaken = true;
+        }
+        if (!l.enabled && l.depth) releaseDepth(l);
         if (!l.enabled || !l.mat) continue;
         const u = l.uniforms;
         u.uPrevious.value = acc[0].texture;
         if (failed.has(l.name)) continue;
+        if (l.kind === 'projector') {
+          if (!gbuffer) continue;                              // no deferred scene: nothing to project onto
+          // A projector takes an aux buffer only while its source is Aux, so one on an image never
+          // shifts the pairing of the consumers after it.
+          let p = null;
+          if (/\buAux\b/.test(sources[l.shader]) && projectorSettings(reader(l)).source === SRC_AUX) p = producers[consumer++] ?? null;
+          u.uAux.value = p ? p.aux.texture : null;
+          u.uHasAux.value = p ? 1 : 0;
+          const line = drawProjector(l, index, p, time, bar, cam);
+          if (probing) {
+            report.push(`${l.name} (projector) throws ${line}`);
+            const err = drainErrors(l.name); if (err) report.push(err);
+          }
+          if (view?.layer === l) { stopped = { tex: gbuffer.textures[0], mode: 0 }; break; }
+          continue;
+        }
         if (l.aux) {
           draw(l.mat, l.aux);
           if (probing) say(l, 'aux buffer', measure(l.aux.texture));
@@ -325,13 +621,7 @@ export function createStack(renderer, layers, sources) {
           u.uHasAux.value = p ? 1 : 0;
         }
         if (l.kind === 'geometry') {
-          if (l.readsScene) {
-            snapshot ??= target(w, h);
-            snapshot.texture.minFilter = snapshot.texture.magFilter = THREE.NearestFilter;
-            copy.uniforms.uTex.value = gbuffer.textures[1];
-            draw(copy, snapshot);
-            u.uSceneNormal.value = snapshot.texture;
-          }
+          if (l.readsScene) u.uSceneNormal.value = snapshotScene();
           draw(l.mat, gbuffer);
           if (probing) {
             const hit = measure(gbuffer.textures[1]), alb = measure(gbuffer.textures[0]);
@@ -341,9 +631,32 @@ export function createStack(renderer, layers, sources) {
           if (view?.layer === l) { stopped = { tex: gbuffer.textures[0], mode: 0 }; break; }
           continue;
         }
+        // The master light (the one that carries the key-light rig) gets its shadow maps first.
+        if (l === lightLayer && gbuffer) {
+          updateShadows(l, pose, cam, light, sky);
+          if (probing && shadows) {
+            report.push(`${l.name} shadow maps: ${shadows.size}×${shadows.size}, key light cube drawn ${shadows.keyRenders} time${shadows.keyRenders === 1 ? '' : 's'}`
+              + (shadows.caster ? `, ${shadows.caster === 1 ? 'sun' : 'moon'} map drawn ${shadows.sunRenders}` : ', no sun or moon map'));
+            const err = drainErrors(`${l.name} shadow maps`); if (err) report.push(err);
+          }
+        }
+        if (l.sim) {
+          l.sim.step({ time, v: reader(l), cam, aspect: w / h, sceneNormal: gbuffer ? gbuffer.textures[1] : null });
+          u.uField.value = l.sim.field;
+          if (probing) { report.push(`${l.name}: ${l.sim.info}; its field: ${desc(measure(l.sim.field))}`); const err = drainErrors(`${l.name} simulation`); if (err) report.push(err); }
+        }
         let content = scratch;
         if (l.hist) { u.uFeedback.value = l.hist[0].texture; content = l.hist[1]; }
         draw(l.mat, content);
+        // Light-mode projectors add their light into the master light's picture before it is
+        // composited, so its fog and blend apply to them as to the key light.
+        if (l === lightLayer && gbuffer && lights.length) {
+          for (const pl of lights) {
+            projectorUniforms(pl.l, pl.eye, pl.src, true, pl.depth);
+            draw(pl.l.lightMat, content);
+          }
+          lights.length = 0;
+        }
         composite.uniforms.uDst.value = acc[0].texture;
         composite.uniforms.uSrc.value = content.texture;
         composite.uniforms.uBlend.value = l.blend;
@@ -374,7 +687,8 @@ export function createStack(renderer, layers, sources) {
     },
     dispose() {
       for (const t of targets()) t.dispose();
-      for (const l of live) l.mat?.dispose();
+      releaseShadows();
+      for (const l of live) { l.mat?.dispose(); l.lightMat?.dispose(); releaseDepth(l); l.sim?.dispose(); }
       composite.dispose(); present.dispose(); copy.dispose(); probeMat.dispose(); debugMat.dispose();
       probeRT.dispose(); quad.geometry.dispose();
       renderer.debug.onShaderError = prevOnError;

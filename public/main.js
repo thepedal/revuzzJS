@@ -7,7 +7,7 @@ import * as tunnel from './scenes/tunnel.js';
 import * as terrain from './scenes/terrain.js';
 import * as particles from './scenes/particles.js';
 import * as revuzz from './scenes/revuzz.js';
-import { classifyImport, readImport, writeImport, addShaders, mediaNames, MEDIA_EXT } from './revuzz/project.js';
+import { classifyImport, readImport, writeImport, addShaders, mediaNames, MEDIA_EXT, fontNames, FONT_EXT, AUTO_FONT } from './revuzz/project.js';
 import { putMedia, clearMedia } from './revuzz/media.js';
 
 // ---- modes --------------------------------------------------------------------------------
@@ -316,11 +316,12 @@ document.getElementById('presetExportAll').onclick = () => {
 async function importFiles(files, { assetsOnly = false } = {}) {
   const added = [], errors = [];
   let proj = null;
-  const frags = {}, images = [];
+  const frags = {}, images = [], fonts = [];
   for (const f of files) {
+    if (FONT_EXT.test(f.name)) { fonts.push(f); continue; }
     if (MEDIA_EXT.test(f.name)) { images.push(f); continue; }
-    if (!/\.(json|revuzz|frag)$/i.test(f.name)) continue;     // a picked folder holds fonts, notes
-    if (assetsOnly && !/\.frag$/i.test(f.name)) continue;      // "add files / folder": never swap the project
+    if (!/\.(json|revuzz|frag|comp)$/i.test(f.name)) continue;     // a picked folder holds fonts, notes
+    if (assetsOnly && !/\.(frag|comp)$/i.test(f.name)) continue;      // "add files / folder": never swap the project
     const text = await f.text();
     const c = classifyImport(f.name, text);
     if (c.kind === 'shader') { frags[f.name] = text; continue; }
@@ -332,7 +333,7 @@ async function importFiles(files, { assetsOnly = false } = {}) {
       errors.push(...bad.map((m) => `${f.name}: ${m}`));
     } catch (e) { errors.push(`${f.name}: ${e.message}`); }
   }
-  const nAssets = Object.keys(frags).length + images.length;
+  const nAssets = Object.keys(frags).length + images.length + fonts.length;
   if (proj || nAssets) {
     // Shaders, images and videos go to the project picked with them, else to the one already loaded.
     // Re-importing the same project keeps the files it already had.
@@ -343,11 +344,18 @@ async function importFiles(files, { assetsOnly = false } = {}) {
     else {
       const used = addShaders(imp, frags);
       const wanted = mediaNames(imp.text), keep = images.filter((f) => wanted.has(f.name));
-      if (!proj && !used.length && !keep.length) errors.push(`none of those ${nAssets} files are used by ${imp.name}`);
+      // Fonts: the ones the project's text layers pick by name, and the first of the rest (by name,
+      // as ReVuzz takes the first .ttf in its fonts folder) for a layer that leaves the pick to "auto".
+      const text = fontNames(imp.text);
+      fonts.sort((a, b) => a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1);
+      const keepFonts = text.any ? fonts.filter((f) => text.named.has(f.name)).map((f) => [f.name, f]) : [];
+      if (text.any && fonts.length) keepFonts.push([AUTO_FONT, fonts.find((f) => /\.ttf$/i.test(f.name)) ?? fonts[0]]);
+      if (!proj && !used.length && !keep.length && !keepFonts.length) errors.push(`none of those ${nAssets} files are used by ${imp.name}`);
       else {
         try {
           if (proj && !same) await clearMedia();
           for (const f of keep) await putMedia(f.name, f);
+          for (const [key, f] of keepFonts) await putMedia(key, f);
           writeImport(localStorage, imp);
           showRevuzz();
           return;

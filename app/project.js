@@ -8,12 +8,12 @@
 //       routing: { smooth, route: { '<layer>.<Param>': { src, gain, manual } } } }
 //
 // which holds what can be changed here: the panel's overrides of the project's params. Save As
-// copies the .revuzz byte for byte, so layers, slots and tracks this port doesn't draw yet (shadow
-// maps, projector and simulate layers, text inputs, automation) come through untouched.
+// copies the .revuzz byte for byte, so layers this port doesn't draw yet (some simulate layers)
+// come through untouched.
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { SUPPORTED_KINDS } from '../public/revuzz/glsl.js';
+import { SUPPORTED_KINDS, headerFiles } from '../public/revuzz/glsl.js';
 import { IMAGE_EXT } from '../public/revuzz/project.js';
 
 export const FORMAT = 'revuzzjs.project';
@@ -104,7 +104,16 @@ export function readProject(file, { libraryDirs = [], builtin = () => false } = 
   const inProject = (f) => !path.relative(dir, f).startsWith('..') && !path.isAbsolute(path.relative(dir, f));
   for (const { ref, played } of refs.shaders) {
     const name = baseName(ref), f = resolve(ref);
-    if (f) { shaders[name] = fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, ''); if (inProject(f)) local.push(f); }
+    if (f) {
+      shaders[name] = fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, ''); if (inProject(f)) local.push(f);
+      // The files its header names (a simulate layer's compute rule): beside it, as ReVuzz looks, then anywhere.
+      for (const extra of headerFiles(shaders[name])) {
+        if (extra in shaders) continue;
+        const beside = path.join(path.dirname(f), extra), g = isFile(beside) ? beside : resolve(extra);
+        if (g) { shaders[extra] = fs.readFileSync(g, 'utf8').replace(/^\uFEFF/, ''); if (inProject(g)) local.push(g); }
+        else if (played) missing.push(extra);
+      }
+    }
     else if (played && !builtin(name)) missing.push(name);
   }
   for (const ref of refs.images) {
@@ -119,6 +128,35 @@ export function readProject(file, { libraryDirs = [], builtin = () => false } = 
   try { routing = parseSidecar(fs.readFileSync(sidecarPath(file), 'utf8')).routing; }
   catch (e) { if (e.code !== 'ENOENT') sidecarError = e.message; }
   return { file, name: path.basename(file), text, shaders, images, videos, missing, local, routing, sidecarError };
+}
+
+// ---- fonts for text layers ----------------------------------------------------------------------
+
+const firstTtf = (dir) => {
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && /\.ttf$/i.test(e.name))
+      .map((e) => e.name).sort((a, b) => a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0)
+      .map((n) => path.join(dir, n))[0] ?? null;
+  } catch { return null; }
+};
+
+// The .ttf a text layer bakes in, found as ReVuzz's Layer.ResolveFont finds it, with the project's
+// folder and then the library folders as its roots: a named font as written, then <root>/fonts/<name>
+// and <root>/<name>; failing that (or with no name) the first .ttf in <root>/fonts, then in <root>,
+// then anywhere under a root. Returns a path or null.
+export function findFont(name, projectDir, libraryDirs = []) {
+  const roots = [projectDir, ...libraryDirs].filter(Boolean);
+  if (name && /\.(ttf|otf|ttc)$/i.test(name)) {          // only ever a font file, whatever is asked for
+    if (path.isAbsolute(name) && isFile(name)) return name;
+    const base = baseName(name);
+    for (const r of roots) for (const f of [path.join(r, 'fonts', base), path.join(r, base)]) if (isFile(f)) return f;
+  }
+  for (const r of roots) { const f = firstTtf(path.join(r, 'fonts')) ?? firstTtf(r); if (f) return f; }
+  for (const r of roots) {
+    const deep = [...indexDir(r).values()].filter((f) => /\.ttf$/i.test(f)).sort((a, b) => a.toLowerCase() < b.toLowerCase() ? -1 : 1)[0];
+    if (deep) return deep;
+  }
+  return null;
 }
 
 // ---- sending a video to the page ----------------------------------------------------------------

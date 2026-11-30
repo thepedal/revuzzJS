@@ -39,14 +39,14 @@ function setup() {
 
 test('a project is read with the shaders and images it names', () => {
   const { lib, file } = setup();
-  const p = proj.readProject(file, { libraryDirs: [lib], builtin: (n) => n === 'sky_ibl.frag' });
+  const p = proj.readProject(file, { libraryDirs: [lib], builtin: (n) => n === 'sky_ibl.frag' || n === 'projector.frag' });
   assert.equal(p.name, 'sprawl.revuzz');
   assert.equal(JSON.parse(p.text).Layers.length, 6);                 // BOM dropped for the page
   assert.deepEqual(Object.keys(p.shaders).sort(), ['lib.frag', 'mine.frag']);
   assert.equal(p.shaders['mine.frag'], 'void main(){}');
   assert.equal(path.basename(p.images['studio.hdr']).toLowerCase(), 'studio.hdr');  // found whatever its case (Windows keeps the project's spelling)
   assert.equal(path.basename(p.videos['loop.mp4']), 'loop.mp4');     // a slot's file that isn't a still image is a video
-  assert.deepEqual(p.missing.sort(), ['gone.frag', 'gone.png']);     // not built-ins, nor layers the port can't play
+  assert.deepEqual(p.missing.sort(), ['gone.frag', 'gone.png', 'sim.frag']);   // not the built-ins
   assert.equal(p.local.length, 3);                                   // the library shader is not the project's own
   assert.equal(p.routing, null);
 });
