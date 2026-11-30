@@ -201,7 +201,26 @@ let served = null, projectBusy = false, lastSnap = null;
 const builtin = (name) => fs.existsSync(path.join(here, '..', 'public', 'revuzz', 'shaders', name));
 const samePath = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 
-function serveProject(url, res) {
+// The videos the open project uses, by file name. They are too big to copy into the page, so it
+// plays them from here (/app/media/<name>) for as long as the project is open. Found again from
+// the project file when the app starts with a project already open.
+let videos = null;                                           // { of: <project path>, files: { name: path } }
+function videoFiles() {
+  if (!project.path) return {};
+  if (videos?.of !== project.path) {
+    let files = {};
+    try { files = proj.readProject(project.path, { libraryDirs: config.libraryDirs, builtin }).videos; } catch {}
+    videos = { of: project.path, files };
+  }
+  return videos.files;
+}
+
+function serveProject(url, res, req) {
+  if (url.startsWith('/app/media/')) {
+    const name = url.slice('/app/media/'.length), files = videoFiles();
+    if (Object.hasOwn(files, name)) proj.sendFile(files[name], req, res); else res.writeHead(404).end('not found');
+    return true;
+  }
   const prefix = served && `/app/${served.token}/`;
   if (!prefix || !url.startsWith(prefix)) return false;
   const rest = url.slice(prefix.length);
@@ -300,9 +319,11 @@ async function openProject(file, { ask = true, keep = false, routing } = {}) {
     const r = await callPage(`window.revuzzjsApp.open(${JSON.stringify(`/app/${served.token}/`)}, ${JSON.stringify({ keep })})`, 20000);
     if (!r?.ok) throw new Error(r?.error ?? 'The panels did not answer.');
     project = { path: file, name: p.name, dirty: false, saved: p.routing };
+    videos = { of: file, files: p.videos };
     config = cleanConfig({ ...config, project: file, recent: proj.addRecent(config.recent, file) });
     saveConfig();
-    log(`opened ${file}: ${Object.keys(p.shaders).length} shaders and ${Object.keys(p.images).length} images from disk` +
+    const nVideos = Object.keys(p.videos).length;
+    log(`opened ${file}: ${Object.keys(p.shaders).length} shaders, ${Object.keys(p.images).length} images and ${nVideos} video${nVideos === 1 ? '' : 's'} from disk` +
       (routing ? ', keeping the routing on screen' : p.routing ? `, routing from ${path.basename(proj.sidecarPath(file))}` : ''));
     if (p.missing.length) log(`not found beside the project or in the shader and media folders: ${p.missing.join(', ')}`);
     if (p.sidecarError) log(`${path.basename(proj.sidecarPath(file))} was not used: ${p.sidecarError}`);
@@ -402,7 +423,7 @@ async function closeProject() {
 
 async function addLibraryDir() {
   if (!control) return;
-  const r = await dialog.showOpenDialog(control, { title: 'A folder of shaders or images that projects use', properties: ['openDirectory'] });
+  const r = await dialog.showOpenDialog(control, { title: 'A folder of shaders, images or videos that projects use', properties: ['openDirectory'] });
   if (r.canceled || !r.filePaths[0]) return;
   config = cleanConfig({ ...config, libraryDirs: [...config.libraryDirs, r.filePaths[0]] }); saveConfig();
   buildMenu();

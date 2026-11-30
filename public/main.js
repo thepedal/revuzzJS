@@ -7,7 +7,7 @@ import * as tunnel from './scenes/tunnel.js';
 import * as terrain from './scenes/terrain.js';
 import * as particles from './scenes/particles.js';
 import * as revuzz from './scenes/revuzz.js';
-import { classifyImport, readImport, writeImport, addShaders, imageNames, IMAGE_EXT } from './revuzz/project.js';
+import { classifyImport, readImport, writeImport, addShaders, mediaNames, MEDIA_EXT } from './revuzz/project.js';
 import { putMedia, clearMedia } from './revuzz/media.js';
 
 // ---- modes --------------------------------------------------------------------------------
@@ -318,8 +318,8 @@ async function importFiles(files, { assetsOnly = false } = {}) {
   let proj = null;
   const frags = {}, images = [];
   for (const f of files) {
-    if (IMAGE_EXT.test(f.name)) { images.push(f); continue; }
-    if (!/\.(json|revuzz|frag)$/i.test(f.name)) continue;     // a picked folder holds fonts, videos, notes
+    if (MEDIA_EXT.test(f.name)) { images.push(f); continue; }
+    if (!/\.(json|revuzz|frag)$/i.test(f.name)) continue;     // a picked folder holds fonts, notes
     if (assetsOnly && !/\.frag$/i.test(f.name)) continue;      // "add files / folder": never swap the project
     const text = await f.text();
     const c = classifyImport(f.name, text);
@@ -334,7 +334,7 @@ async function importFiles(files, { assetsOnly = false } = {}) {
   }
   const nAssets = Object.keys(frags).length + images.length;
   if (proj || nAssets) {
-    // Shaders and images go to the project picked with them, else to the one already loaded.
+    // Shaders, images and videos go to the project picked with them, else to the one already loaded.
     // Re-importing the same project keeps the files it already had.
     const stored = readImport(localStorage);
     const same = stored?.name === proj?.name;
@@ -342,7 +342,7 @@ async function importFiles(files, { assetsOnly = false } = {}) {
     if (!imp) errors.push('load the .revuzz project first, then add its files');
     else {
       const used = addShaders(imp, frags);
-      const wanted = imageNames(imp.text), keep = images.filter((f) => wanted.has(f.name));
+      const wanted = mediaNames(imp.text), keep = images.filter((f) => wanted.has(f.name));
       if (!proj && !used.length && !keep.length) errors.push(`none of those ${nAssets} files are used by ${imp.name}`);
       else {
         try {

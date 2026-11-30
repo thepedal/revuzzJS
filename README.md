@@ -96,7 +96,7 @@ SmartScreen asks before the first run ("More info", then "Run anyway").
 
 | | | |
 |---|---|---|
-| **Open Project…** | `Ctrl+O` | Pick a `.revuzz` file. Its shaders and images are read from disk with it, so there is nothing to add by hand. |
+| **Open Project…** | `Ctrl+O` | Pick a `.revuzz` file. Its shaders, images and videos are read from disk with it, so there is nothing to add by hand. |
 | **Open Recent** | | The last ten projects. |
 | **Reload Project from Disk** | `F5` | Read the project and its files again after saving it in ReVuzz. The routing on screen stays. |
 | **Save** | `Ctrl+S` | Write the routing set under **Layers and parameters** to `<project>.revuzz.revuzzjs.json`, beside the project. |
@@ -104,7 +104,7 @@ SmartScreen asks before the first run ("More info", then "Run anyway").
 | **Close Project** | | Back to the demo. |
 | **Shader and Media Folders** | | Extra folders to look in, such as ReVuzz's own `shaders` folder. |
 
-A shader or image is looked for where the project says it is, then under the project's folder (by file
+A shader, image or video is looked for where the project says it is, then under the project's folder (by file
 name, a few folders deep), then under the folders listed in **Shader and Media Folders**. The log under
 Diagnostics names anything that wasn't found, and **add files…** in the panel still works for those.
 
@@ -112,9 +112,9 @@ ReVuzzJS plays a project; it doesn't edit one. What can be changed here is the r
 gain on any of the project's params, and the smoothing switch. So **Save never writes to the `.revuzz`
 file.** It writes only the `.revuzzjs.json` file beside it, which ReVuzz ignores, and the routing comes
 back when the project is opened again. **Save As** copies the `.revuzz` byte for byte, with ReVuzz's
-`.nodes.json` layout file and, into another folder, the project's own shaders and images. Either way
-the parts of a project this port doesn't play yet (shadow maps, projector and simulate layers, video
-and text slots, automation tracks) stay exactly as ReVuzz wrote them. Routing saved for a param that
+`.nodes.json` layout file and, into another folder, the project's own shaders, images and videos. Either way
+the parts of a project this port doesn't play yet (shadow maps, projector and simulate layers, text
+slots, automation tracks) stay exactly as ReVuzz wrote them. Routing saved for a param that
 isn't on screen today, because its shader is missing, is kept too.
 
 A `*` beside the name means the routing has changes that aren't saved. Opening or closing a project
@@ -270,13 +270,22 @@ a param wins, as in ReVuzz.
 
 3D layers follow ReVuzz's deferred pipeline: a `camera` layer places the shared eye, `geometry` layers
 raymarch into a G-buffer (albedo, normal and hit distance, material, depth), and a `light` layer
-(`lighting.frag`) shades it. Image slots (`"textures"` in a header, such as the environment map of
-`sky_ibl.frag` and `lighting.frag`) take `.hdr`, `.exr`, `.png`, `.jpg` and `.webp` files: the panel
-names the files a project needs, and "add files…" or dropping them on the panel adds them. They are
-kept in the browser (IndexedDB), not uploaded anywhere.
+(`lighting.frag`) shades it. Image slots (`"textures"` or `"video"` in a header, such as the environment
+map of `sky_ibl.frag` and `lighting.frag`, or the face texture of `shapes3d.frag`) take `.hdr`, `.exr`,
+`.png`, `.jpg`, `.bmp`, `.tga`, `.gif` and `.webp` files: the panel names the files a project needs, and
+"add files…" or dropping them on the panel adds them. They are kept in the browser (IndexedDB), not
+uploaded anywhere.
+
+The same slots take a video, as in ReVuzz: any other file is played as one, looping at its own rate
+with no sound. ReVuzz decodes video with ffmpeg; here the browser does, so it plays H.264 `.mp4` and
+`.mov`, `.webm` (VP8, VP9, AV1) and whatever else Chromium can, and it can't play ProRes, DNxHD or most
+`.avi` files. The panel says so when a file won't play; converting it to H.264 fixes it
+(`ffmpeg -i clip.mov -c:v libx264 -pix_fmt yuv420p -an clip.mp4`, then pick that in ReVuzz). The
+desktop app plays a video straight from disk; in a browser it is copied into the page's storage like
+an image. An animated `.gif` or `.webp` plays too.
 
 Not yet supported: shadow maps (the light pass uses its traced shadows), projector and simulate layers,
-video and text slots, and automation tracks.
+text slots, and automation tracks.
 
 Starting a project:
 

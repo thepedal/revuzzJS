@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import * as proj from '../app/project.js';
 import { classifyImport } from '../public/revuzz/project.js';
+import { Writable } from 'node:stream';
 import { cleanConfig } from '../app/config.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'revuzzjs-'));
@@ -30,6 +31,7 @@ function setup() {
   const file = write(path.join(dir, 'song', 'sprawl.revuzz'), PROJECT);
   write(file + '.nodes.json', '{"nodes":1}');
   write(path.join(dir, 'song', 'media', 'Studio.HDR'), 'hdr-bytes');
+  write(path.join(dir, 'song', 'clips', 'loop.mp4'), '0123456789');
   write(path.join(dir, 'song', 'shaders', 'pedal_pack_01', 'aux_producers', 'mine.frag'), '\uFEFFvoid main(){}');
   write(path.join(lib, 'deep', 'lib.frag'), '// lib');
   return { dir, lib, file };
@@ -43,8 +45,9 @@ test('a project is read with the shaders and images it names', () => {
   assert.deepEqual(Object.keys(p.shaders).sort(), ['lib.frag', 'mine.frag']);
   assert.equal(p.shaders['mine.frag'], 'void main(){}');
   assert.equal(path.basename(p.images['studio.hdr']).toLowerCase(), 'studio.hdr');  // found whatever its case (Windows keeps the project's spelling)
-  assert.deepEqual(p.missing.sort(), ['gone.frag', 'gone.png']);     // not built-ins, nor layers the port can't play, nor a video
-  assert.equal(p.local.length, 2);                                   // the library shader is not the project's own
+  assert.equal(path.basename(p.videos['loop.mp4']), 'loop.mp4');     // a slot's file that isn't a still image is a video
+  assert.deepEqual(p.missing.sort(), ['gone.frag', 'gone.png']);     // not built-ins, nor layers the port can't play
+  assert.equal(p.local.length, 3);                                   // the library shader is not the project's own
   assert.equal(p.routing, null);
 });
 
@@ -89,7 +92,8 @@ test('Save As copies the project unchanged, with its node layout and its own fil
   const copied = proj.saveProjectAs(dest, { source: file, local: p.local });
   assert.ok(fs.readFileSync(file).equals(fs.readFileSync(dest)));      // projector, simulate, shadows, automation, BOM and all
   assert.equal(fs.readFileSync(dest + '.nodes.json', 'utf8'), '{"nodes":1}');
-  assert.equal(copied, 1);
+  assert.equal(copied, 2);                                             // the shader and the video; the image was already there
+  assert.equal(fs.readFileSync(path.join(dir, 'live', 'clips', 'loop.mp4'), 'utf8'), '0123456789');
   assert.ok(fs.existsSync(path.join(dir, 'live', 'shaders', 'pedal_pack_01', 'aux_producers', 'mine.frag')));
   assert.equal(fs.readFileSync(path.join(dir, 'live', 'media', 'Studio.HDR'), 'utf8'), 'already here');
   assert.equal(fs.existsSync(path.join(dir, 'live', 'deep')), false);
@@ -130,4 +134,32 @@ test('recent projects and program arguments', () => {
   assert.equal(proj.projectArg(['ReVuzzJS.exe']), null);
   const c = cleanConfig({ project: 'C:\\a.revuzz', recent: ['a', 'a', 5, 'b'], libraryDirs: 'x' });
   assert.deepEqual([c.project, c.recent, c.libraryDirs], ['C:\\a.revuzz', ['a', 'b'], []]);
+});
+
+test('a video is sent whole or in the part asked for', async () => {
+  assert.equal(proj.byteRange(undefined, 10), null);
+  assert.deepEqual(proj.byteRange('bytes=0-', 10), { start: 0, end: 9 });
+  assert.deepEqual(proj.byteRange('bytes=2-5', 10), { start: 2, end: 5 });
+  assert.deepEqual(proj.byteRange('bytes=4-99', 10), { start: 4, end: 9 });
+  assert.deepEqual(proj.byteRange('bytes=-3', 10), { start: 7, end: 9 });
+  assert.equal(proj.byteRange('bytes=10-', 10), false);
+  assert.equal(proj.byteRange('lines=1-2', 10), null);
+
+  const { file } = setup();
+  const clip = path.join(path.dirname(file), 'clips', 'loop.mp4');
+  const ask = (headers, method = 'GET', f = clip) => new Promise((resolve) => {
+    const chunks = [], res = new Writable({ write(c, _e, cb) { chunks.push(c); cb(); } });
+    res.writeHead = (status, head) => { res.status = status; res.head = head; return res; };
+    res.on('finish', () => resolve({ status: res.status, head: res.head, body: Buffer.concat(chunks).toString() }));
+    proj.sendFile(f, { method, headers }, res);
+  });
+  let r = await ask({});
+  assert.deepEqual([r.status, r.body, r.head['Content-Type'], r.head['Accept-Ranges']], [200, '0123456789', 'video/mp4', 'bytes']);
+  r = await ask({ range: 'bytes=2-5' });
+  assert.deepEqual([r.status, r.body, r.head['Content-Range'], r.head['Content-Length']], [206, '2345', 'bytes 2-5/10', 4]);
+  r = await ask({ range: 'bytes=20-' });
+  assert.deepEqual([r.status, r.head['Content-Range']], [416, 'bytes */10']);
+  r = await ask({}, 'HEAD');
+  assert.deepEqual([r.status, r.body, r.head['Content-Length']], [200, '', 10]);
+  assert.equal((await ask({}, 'GET', clip + '.nope')).status, 404);
 });

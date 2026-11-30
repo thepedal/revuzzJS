@@ -13,7 +13,7 @@
 // (tonemap_agx.frag / tonemap_aces.frag) at the top of the stack does the display encode, as in ReVuzz.
 //
 // Not ported: shadow maps (the light pass is told there are none and falls back to its traced
-// shadows), projectors, compute sims, and video / text inputs.
+// shadows), projectors, compute sims, and text inputs.
 import * as THREE from 'three';
 import { parseHeader, toWebGL2, VERTEX } from './glsl.js';
 import { cameraBasis, cameraFromRig, fallbackCamera, lightPosition, fallbackLight, skyFromRig, noSky } from './rigs.js';
@@ -151,7 +151,7 @@ export function createStack(renderer, layers, sources) {
         uniforms[p.name] = { value: Number(l.bases[p.name] ?? p.default ?? 0) };
       }
     }
-    // Image inputs (media.js). An empty slot reads as black.
+    // Image and video inputs (media.js). An empty slot reads as black.
     for (const t of header.textures) {
       uniforms[t] = { value: l.images?.[t]?.texture ?? null };
       uniforms[t + 'Linear'] = { value: l.images?.[t]?.linear ?? 0 };

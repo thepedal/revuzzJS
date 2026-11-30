@@ -8,7 +8,7 @@
 // overrides the project for that param: it sweeps the param's declared [min, max] as the routed value
 // goes 0..1, like the other scenes. Clear it to hand the param back to the project.
 import { parseHeader, routableParams, missingUniforms } from '../revuzz/glsl.js';
-import { parseProject, readImport } from '../revuzz/project.js';
+import { parseProject, readImport, isImage } from '../revuzz/project.js';
 import { createStack, fetchShader } from '../revuzz/stack.js';
 import { loadTexture } from '../revuzz/media.js';
 import { SongClock } from '../revuzz/rigs.js';
@@ -46,16 +46,18 @@ async function load() {
     let header, missing;
     try { header = parseHeader(src); missing = missingUniforms(src, header); }
     catch { skipped.push({ name: l.name, reason: `${l.shader} has a broken @revuzz header` }); continue; }
-    // Image inputs: the project names a file per slot; it has to be added like a shader.
+    // Image and video inputs: the project names a file per slot; it has to be added like a shader
+    // (the desktop app finds it on disk itself).
     l.images = {};
     for (const slot of header.textures) {
       const file = l.textures[slot];
       if (!file) continue;                       // nothing picked in ReVuzz either: the slot stays empty
+      const what = isImage(file) ? 'image' : 'video';
       try {
         const t = imported ? await loadTexture(file) : null;
         if (t) l.images[slot] = t;
-        else { missingFiles.add(file); notes.push(`${l.name}: image ${file} hasn't been added, so ${slot} reads as black`); }
-      } catch (e) { notes.push(`${l.name}: ${file} couldn't be read (${e.message})`); }
+        else { missingFiles.add(file); notes.push(`${l.name}: ${what} ${file} hasn't been added, so ${slot} reads as black`); }
+      } catch (e) { notes.push(`${l.name}: ${what} ${file} couldn't be ${what === 'video' ? 'played' : 'read'} (${e.message}), so ${slot} reads as black`); }
     }
     if (missing.length) notes.push(`${l.name}: ${missing.slice(0, 4).join(', ')}${missing.length > 4 ? ', …' : ''} not supplied yet`);
     layers.push(l);
@@ -150,6 +152,7 @@ export function create(renderer) {
   const byName = Object.fromEntries(stack.layers.map((l) => [l.name, l]));
   const lfo = new Waveforms();
   const clock = new SongClock();
+  const media = stack.layers.flatMap((l) => Object.values(l.images ?? {}));
 
   // What a param goes back to every frame before mappings drive it (Layer.ResetToBase).
   const bases = stack.layers.map((l) => ({
@@ -210,8 +213,9 @@ export function create(renderer) {
       }
       // uBeat / uBar and the camera and sun rigs run on the song clock's running totals, as in ReVuzz.
       clock.update((a) => ctx.vals.get(a));
+      for (const m of media) m.update?.(ctx.time);          // animated .gif / .webp inputs step by the clock
       stack.render({ time: ctx.time, beat: clock.beats, bar: clock.bars });
     },
-    dispose() { stack.dispose(); },
+    dispose() { stack.dispose(); for (const m of media) m.dispose?.(); },
   };
 }

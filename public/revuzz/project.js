@@ -3,8 +3,8 @@
 //
 // What's used:     Layers[].Name, Shader, Kind, Blend, Opacity, Enabled, Feedback, ParamBases, ColorBases
 // Mappings and Mixers are read by mapping.js from the same file (parseProject returns it as `project`).
-// Also used:      Layers[].Textures (image inputs, by file name; see media.js)
-// What's ignored:  Automation, video and text slots, and projector and simulate layers.
+// Also used:      Layers[].Textures and Video (image and video inputs, by file name; see media.js)
+// What's ignored:  Automation, text slots, and projector and simulate layers.
 
 import { SUPPORTED_KINDS } from './glsl.js';
 
@@ -21,26 +21,31 @@ export function shaderFile(ref) {
   return /^[\w.-]+\.frag$/.test(base) ? base : null;
 }
 
-export const IMAGE_EXT = /\.(png|jpe?g|webp|bmp|hdr|exr)$/i;
+// What a slot's file is, as ReVuzz's TextureSlot decides it from the extension: a still image, or else
+// a video. (ReVuzz hands .gif and .webp to ffmpeg; here the browser decodes them, animation and all.)
+export const IMAGE_EXT = /\.(png|jpe?g|webp|bmp|tga|gif|hdr|exr)$/i;
+export const isImage = (file) => IMAGE_EXT.test(String(file));
+// Anything else with an extension is taken for a video. MEDIA_EXT is for picking files out of a
+// folder, where most files are something else.
+export const MEDIA_EXT = /\.(png|jpe?g|webp|bmp|tga|gif|hdr|exr|mp4|m4v|mov|webm|mkv|avi|ogv|ogg|mpg|mpeg|wmv|flv|ts|mts|m2ts|3gp)$/i;
 
 // "media\\sky.hdr" -> "sky.hdr"
 const baseName = (ref) => String(ref ?? '').split(/[\\/]/).pop();
 
-// A layer's image inputs, { sampler name: file name }. A video (or anything else that isn't a still
-// image) is left out; the legacy single Video slot is uVideo.
-function layerImages(l) {
+// A layer's image and video inputs, { sampler name: file name }. The legacy single Video slot is uVideo.
+function layerMedia(l) {
   const out = {};
   const slots = { ...(l?.Video ? { uVideo: l.Video } : {}), ...(l?.Textures ?? {}) };
   for (const [slot, ref] of Object.entries(slots)) {
     const file = baseName(ref);
-    if (IMAGE_EXT.test(file)) out[slot] = file;
+    if (/\.[A-Za-z0-9]+$/.test(file)) out[slot] = file;
   }
   return out;
 }
 
-// The image file names a project's layers use.
-export function imageNames(text) {
-  try { return new Set(JSON.parse(text).Layers.flatMap((l) => Object.values(layerImages(l)))); }
+// The image and video file names a project's layers use.
+export function mediaNames(text) {
+  try { return new Set(JSON.parse(text).Layers.flatMap((l) => Object.values(layerMedia(l)))); }
   catch { return new Set(); }
 }
 
@@ -71,7 +76,7 @@ export function parseProject(json) {
       feedback: !!l.Feedback,
       bases: { ...(l.ParamBases ?? {}) },
       colors: { ...(l.ColorBases ?? {}) },
-      textures: layerImages(l),          // { uEnvMap: 'studio.hdr' }: image inputs, by file name
+      textures: layerMedia(l),           // { uEnvMap: 'studio.hdr' }: image and video inputs, by file name
     });
   }
   return { layers, skipped, project: p };
@@ -84,14 +89,14 @@ export const IMPORT_STORE = 'revuzzjs.revuzz.import';
 // What a file picked in the import dialog is, from its name and text:
 //   { kind: 'project', data }   a .revuzz scene file (any JSON with a Layers list)
 //   { kind: 'shader' }          a .frag
-//   { kind: 'image' }           a still image (an environment map or a texture)
+//   { kind: 'image' }           an image or a video (an environment map or a texture)
 //   { kind: 'sidecar', hint }   ReVuzz's <project>.revuzz.nodes.json node-layout file, or the desktop app's
 //                               <project>.revuzz.revuzzjs.json routing file; neither holds a scene
 //   { kind: 'other' }           anything else (a ReVuzzJS preset, or not for us)
 export function classifyImport(name, text) {
   const lower = String(name).toLowerCase();
   if (lower.endsWith('.frag')) return { kind: 'shader' };
-  if (IMAGE_EXT.test(lower)) return { kind: 'image' };
+  if (MEDIA_EXT.test(lower)) return { kind: 'image' };
   if (lower.endsWith('.revuzzjs.json')) {
     return { kind: 'sidecar', hint: `${name} holds the routing the desktop app saved for a project. Open the project itself: ${name.slice(0, -'.revuzzjs.json'.length)}` };
   }
