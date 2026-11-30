@@ -56,6 +56,41 @@ then open `http://<bridge-ip>:8080/` from any browser.
 To let people watch from elsewhere, OBS can stream the page and the ReBuzz audio to a MediaMTX
 server you run yourself: see [deploy/mediamtx](deploy/mediamtx/README.md).
 
+## Sound and picture in step, without video (experimental)
+
+Instead of video, a viewer can be sent the OSC data and the sound, and draw the picture in their own
+browser at their own resolution. Both travel on one clock, and the viewer plays them about a second
+late so the picture moves with the sound whatever the network did in between. About 12 KB/s of
+sound (Opus, 96 kb/s) on top of the data.
+
+1. In the desktop app, under **Bridge**, press **Sound sender…**. Pick where the sound comes from and
+   press **Start**. (With `npm start`, open the `Sound:` address it prints in Chrome or Edge.)
+   - **this computer's sound**: what the speakers play, on Windows. If ReBuzz plays through an ASIO
+     driver its sound is not part of that; pick an input instead.
+   - **input: …**: a virtual cable, an interface's loopback input, or a microphone.
+   - **test beeps**: a beep every half second, in time with `npm run fake -- --bpm 120 --align`.
+     With both running, the picture should pulse exactly on each beep.
+2. A viewer opens `http://<bridge-ip>:8080/watch` and clicks once (browsers only make sound after a
+   click). The line at the bottom left says whether sound and picture are in step and how far behind.
+3. If the picture moves before the sound, raise **Picture later by (ms)** in the sender; if after,
+   lower it. It is how much later than its OSC values the same moment's sound is captured on your
+   machine, so it is set once.
+
+`/watch?delay=2` holds everything back two seconds instead of one, for a worse connection;
+`?hud=0` hides the status line; `?panel=1` shows the panel.
+
+How it works: the sender page counts the samples it captures, and that count is the clock ("media
+time"). It tells the bridge when the count started, the bridge stamps each OSC datagram with its
+place on that clock as it arrives, and the viewer applies each datagram when its own sound playback
+reaches that time (`public/sync.js` has the format). Changes of scene, routing and project are not
+delayed yet, so they reach a viewer about a second before the sound they were made to.
+
+Not done yet: this works on one computer and across a network. Over the internet it needs the
+bridge's page port published through a server (with https, since browsers want that for anything
+but localhost); the sender's door stays closed to anything that arrives through a proxy. Layers
+that simulate (flock, fluid) run on their own in each browser, so two viewers see similar motion,
+not the same.
+
 ## Desktop app
 
 The same thing as one Windows program, with no terminal: its own window with panels, a Start/Stop
@@ -411,6 +446,10 @@ the top are dimmed when no `/rebuzz/song` data is arriving.
 - `public/revuzz/`: ReVuzz shaders, projects and the layer stack that runs them (see [ReVuzz projects](#revuzz-projects)).
 - `lib/bridge.js`: the bridge as a module; `bridge.js` and the desktop app both run it.
 - `app/`: the desktop app (Electron): `main.js` runs the bridge and the windows, `control.*` is the control window's own panels.
+- `public/sync.js`, `watch.js`, `send.js`: sound and picture in step for `/watch` viewers: the shared
+  timeline, the viewer's playback, and the sender page that captures and encodes the sound.
+- `public/vendor/opus-decoder.min.js`: [opus-decoder](https://github.com/eshaz/wasm-audio-decoders) 0.7.12
+  (MIT; libopus, BSD), the viewer's Opus decoder.
 - `tools/fake-rebuzz.js`: test sender.
 - `npm test`: decoder, routing, preset, ReVuzz loader and ReVuzz mapping tests.
 - `deploy/mediamtx/`: config and setup script for streaming to remote viewers through MediaMTX.

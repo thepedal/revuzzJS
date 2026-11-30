@@ -1,6 +1,7 @@
 import { LIVE, parseLive } from './live.js';        // first: a browser following the desktop app takes its project in here
 import * as THREE from 'three';
 import { decodePacket } from './osc.js';
+import { createWatch } from './watch.js';
 import { Router, SONG, short } from './routing.js';
 import * as presets from './presets.js';
 import * as shader from './scenes/shader.js';
@@ -19,6 +20,9 @@ const QUERY = new URLSearchParams(location.search);
 //             (none)      a browser on the page the desktop app serves follows it too: see live.js.
 //                         ?follow=0 keeps the page its own.
 const DOCK = QUERY.get('ui') === 'dock', FOLLOW = QUERY.get('follow') === '1' || !!LIVE;
+// /watch      a viewer somewhere else: the sound comes with the data, and the two are played in step,
+//             a moment behind (watch.js). The panel starts hidden.
+const WATCH = !DOCK && (location.pathname === '/watch' || QUERY.get('watch') === '1');
 document.body.classList.toggle('dock', DOCK);
 const RELOAD_STORE = 'revuzzjs.sync.reload';
 
@@ -51,25 +55,30 @@ let router = cur.router;
 // ---- WebSocket from the bridge ------------------------------------------------------------
 const $status = document.getElementById('status');
 let packets = 0;
+function onOsc(data) {
+  packets++;
+  const now = performance.now();
+  let grew = false;
+  // Every scene's router sees every message, so switching scenes never loses sources.
+  decodePacket(data, (addr, args) => {
+    for (const s of SCENES) if (s.router.onMessage(addr, args, now) && s === cur) grew = true;
+  });
+  if (grew) { buildRoutes(); persist(); }
+}
 function connect() {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/osc`);
   ws.binaryType = 'arraybuffer';
   ws.onopen = () => setStatus('bridge connected, waiting for OSC', 'warn');
   ws.onmessage = (e) => {
-    if (typeof e.data === 'string') { onLive(e.data); return; }   // the desktop app's state; OSC is binary
-    packets++;
-    const now = performance.now();
-    let grew = false;
-    // Every scene's router sees every message, so switching scenes never loses sources.
-    decodePacket(e.data, (addr, args) => {
-      for (const s of SCENES) if (s.router.onMessage(addr, args, now) && s === cur) grew = true;
-    });
-    if (grew) { buildRoutes(); persist(); }
+    if (typeof e.data === 'string') onLive(e.data);               // the desktop app's state; OSC is binary
+    else onOsc(e.data);
   };
   ws.onclose = () => { setStatus('bridge offline, retrying…', 'bad'); setTimeout(connect, 1000); };
 }
 function setStatus(text, cls) { $status.textContent = text; $status.className = cls; }
-connect();
+// A viewer takes the stamped stream instead, and applies each datagram when the sound gets to it.
+const watch = WATCH ? createWatch({ onData: onOsc, onText: (t) => onLive(t), onStatus: setStatus }) : null;
+if (watch) window.revuzzjsWatch = watch; else connect();
 
 // ---- three.js -----------------------------------------------------------------------------
 const canvas = document.getElementById('gl');
@@ -453,7 +462,7 @@ addEventListener('keydown', (e) => {
 });
 
 // ?panel=0 starts with the panel hidden (H shows it), for a clean capture in OBS.
-if (QUERY.get('panel') === '0' && !DOCK) document.getElementById('panel').classList.add('hidden');
+if ((QUERY.get('panel') === '0' || (WATCH && QUERY.get('panel') !== '1')) && !DOCK) document.getElementById('panel').classList.add('hidden');
 
 // ---- the desktop app's two windows ----------------------------------------------------------
 // Control window: the sources list stays open, and the preview can be switched off to leave the
@@ -581,6 +590,7 @@ renderer.setAnimationLoop(() => {
   const now = performance.now();
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
+  watch?.tick();                                              // the datagrams whose moment in the sound has come
   // Only the visible scene's router steps; the others keep latching values.
   const shown = router.step();
   const ctx = { vals: router.vals, stale: router.stale, haveSong: router.haveSong, time: (now - t0) / 1000, dt };

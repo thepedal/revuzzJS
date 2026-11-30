@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ReVuzzJS sound sender</title>
+<style>
+  body { margin: 0; padding: 14px 16px; background: #0b0d12; color: #d6dbe6; font: 13px system-ui, sans-serif; }
+  h1 { font-size: 15px; margin: 0 0 4px; }
+  p { margin: 6px 0; color: #9aa4b8; }
+  label { display: block; margin: 10px 0 3px; color: #9aa4b8; }
+  select, input, button { font: inherit; color: inherit; background: #171b24; border: 1px solid #2a2f3a; border-radius: 4px; padding: 5px 8px; }
+  select { width: 100%; }
+  input[type=number] { width: 80px; }
+  button.primary { background: #1f5f3a; border-color: #2f8a55; padding: 6px 18px; font-weight: 600; }
+  button.primary.stop { background: #6a2530; border-color: #9a3848; }
+  .row { display: flex; gap: 10px; align-items: center; margin-top: 12px; }
+  #meter { flex: 1; height: 10px; background: #171b24; border-radius: 5px; overflow: hidden; }
+  #level { height: 100%; width: 0; background: #7fd38a; }
+  #status { margin-top: 10px; font: 12px ui-monospace, monospace; white-space: pre-wrap; }
+  .bad { color: #ff8a8a; } .ok { color: #7fd38a; }
+  code { color: #d6dbe6; }
+</style>
+</head>
+<body>
+<h1>Sound for remote viewers</h1>
+<p>Sends this computer's sound alongside the OSC data, on the same clock, to anyone on the <code>/watch</code> page. Keep this window open while you play.</p>
+
+<label for="source">Sound from</label>
+<select id="source"></select>
+
+<label for="offset" title="How many milliseconds later than its OSC values the same moment's sound is captured. Raise it if viewers see the picture move before the sound; lower it if after.">Picture later by (ms)</label>
+<input id="offset" type="number" min="-2000" max="2000" step="5" value="0">
+
+<div class="row">
+  <button id="go" class="primary">Start</button>
+  <div id="meter"><div id="level"></div></div>
+</div>
+<div id="status">not sending</div>
+<p id="watchUrl"></p>
+<script type="module" src="send.js"></script>
+</body>
+</html>

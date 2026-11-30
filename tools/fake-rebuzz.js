@@ -2,7 +2,10 @@
 // and Pedal OSC Data (transport plus two params), byte-for-byte in the same format as
 // OscEncoder.cs, at ~125 bundles/s each. Lets you work on visuals without ReBuzz running.
 //
-//   node tools/fake-rebuzz.js [--host 127.0.0.1] [--port 9000] [--bpm 128] [--bands 8]
+//   node tools/fake-rebuzz.js [--host 127.0.0.1] [--port 9000] [--bpm 128] [--bands 8] [--align]
+//
+// --align counts beats from the clock's own zero instead of from when this started, so at 120 bpm
+// a beat lands on every half second: the same moments as the sender page's test beeps (send.js).
 
 import dgram from 'node:dgram';
 
@@ -13,6 +16,7 @@ function arg(name, def) {
 const HOST = arg('host', '127.0.0.1');
 const PORT = Number(arg('port', 9000));
 const BPM = Number(arg('bpm', 128));
+const ALIGN = process.argv.includes('--align');
 const BANDS = Math.max(0, Math.min(8, Number(arg('bands', 8))));   // like Pedal OSC's Bands parameter
 
 function oscString(s) {
@@ -39,7 +43,7 @@ export function encodeBundle(msgs) {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const tapSock = dgram.createSocket('udp4');   // two sockets, like two machines
   const dataSock = dgram.createSocket('udp4');
-  const t0 = Date.now();
+  const t0 = ALIGN ? 0 : Date.now();
   let onset = 0, lastBeat = -1, rms = 0;
 
   setInterval(() => {

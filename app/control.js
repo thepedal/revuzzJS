@@ -67,6 +67,8 @@ function renderStats() {
   $('rate').textContent = s ? `${Math.round(s.packets / s.seconds)} pkt/s · ${(s.bytes / s.seconds / 1024).toFixed(1)} KB/s` : st?.running ? 'waiting for OSC' : '–';
   $('senders').textContent = s?.senders.length ? s.senders.join(', ') : st?.running ? 'none yet' : '–';
   $('viewers').textContent = s ? String(s.browsers) : '–';
+  $('watching').textContent = s ? `${s.watchers} watching · ${s.audio ? `sound ${(s.audioBytes / s.seconds * 8 / 1000).toFixed(0)} kb/s` : 'no sound sent'}` : '–';
+  $('senderOpen').disabled = !st?.running;
   if (st?.running) $('dot').className = 'dot ' + (s?.packets ? 'ok' : 'warn');
 }
 
@@ -92,6 +94,7 @@ for (const [id, req] of [['projOpen', 'project-open'], ['projSave', 'project-sav
   $(id).onclick = () => api.request(req);
 }
 
+$('senderOpen').onclick = () => api.request('sender-open');
 $('outToggle').onclick = () => api.request(st.output.open ? 'output-close' : 'output-open');
 $('display').onchange = (e) => set({ output: { display: Number(e.target.value) } });
 $('size').onchange = (e) => set({ output: { size: e.target.value } });
