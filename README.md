@@ -321,15 +321,15 @@ Writing a projection needs the `OES_draw_buffers_indexed` WebGL extension, which
 steps them with the compute shader the layer's header names; WebGL has no compute shaders, so
 `public/revuzz/sim.js` keeps the agents in float textures and rewrites the compute rule into a fragment
 shader that draws each agent's next state. The rule's own code runs as written (your `.comp` file is
-read from disk beside its `.frag`, or added with "add files…"); only the buffer access is swapped. Three
+read from disk beside its `.frag`, or added with "add files…"); only the buffer access is swapped. Four
 of ReVuzz's substrates are ported: the trail field (`physarum.frag`), `"sim": "particles"`
-(`particles.frag`) and `"sim": "pointcloud"` (`pointcloud3d.frag`, `scenesense.frag`), whose points live
-in the world and are drawn through the scene camera, and whose rule can read the geometry layers below
-it. A rule sees the other agents as they were before the step, and agents are seeded
+(`particles.frag`), `"sim": "pointcloud"` (`pointcloud3d.frag`, `scenesense.frag`) and
+`"sim": "scenecollide"` (`scenecollide.frag`). The last two keep their points in the world, draw them
+through the scene camera, and let the rule read the geometry layers below it. A rule sees the other agents as they were before the step, and agents are seeded
 at random as in ReVuzz, so a run never matches ReVuzz agent for agent, only in behaviour.
 
-Not yet supported: the other simulate substrates (`scenecollide`, `flock`, `fluid`), which
-need neighbour bins or a 3D distance volume. Such a layer is left out and the panel
+Not yet supported: `flock` and `fluid`, which need neighbour bins, and any simulate layer whose header
+names an `"sdf"` volume (`scenecollide_sdf.frag`, `flock_sdf.frag`). Such a layer is left out and the panel
 says why.
 
 Starting a project:

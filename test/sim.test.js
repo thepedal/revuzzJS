@@ -54,7 +54,10 @@ test('a rule this port can\'t run says why', () => {
   assert.match(simSupport(parseHeader(FRAG()), null), /rule\.comp hasn't been added/);
   assert.match(simSupport(parseHeader('/*@revuzz\n{ "kind": "simulate" }\n*/'), null), /no "compute"/);
   assert.equal(simSupport(parseHeader(FRAG('"sim": "pointcloud",')), RULE.replace('uniform float uTime;', 'uniform float uTime; uniform vec3 uCamPos; uniform sampler2D uSceneNormal; uniform int uHasScene;')), null);
-  assert.deepEqual(Object.keys(SUBSTRATES), ['field', 'particles', 'pointcloud']);
+  assert.equal(simSupport(parseHeader(FRAG('"sim": "scenecollide",')), RULE), null);
+  assert.match(simSupport(parseHeader(FRAG('"sim": "scenecollide", "sdf": "scene_map.comp",')), RULE), /3D distance volume \(scene_map\.comp\)/);
+  assert.deepEqual(Object.keys(SUBSTRATES), ['field', 'particles', 'pointcloud', 'scenecollide']);
+  assert.equal(SUBSTRATES.scenecollide.stride, 3);
   assert.equal(SUBSTRATES.pointcloud.stride, 1);
 });
 
