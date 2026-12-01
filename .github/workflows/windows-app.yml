@@ -31,6 +31,25 @@ jobs:
           path: dist/*.exe
           if-no-files-found: error
 
+  # The app's own setup of the WireGuard link to a server (app/link.js), run for real: the runner
+  # is already administrator, so the scripts install a tunnel and a firewall rule, and take them
+  # away again, exactly as they do behind the administrator prompt on a PC.
+  link:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: WireGuard for Windows
+        run: choco install wireguard -y --no-progress
+      - run: node --test test/link.test.js
+        env:
+          REVUZZ_LINK_CI: '1'
+
   # On main only: publish the two .exe files as a GitHub Release named after the version in
   # package.json (v0.2.0, ...). A version that already has a release is left alone, so a release
   # appears once per version bump and its files never change afterwards.

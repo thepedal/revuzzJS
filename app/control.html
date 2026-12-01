@@ -49,6 +49,29 @@
     <p class="hint">Viewers add <b>watch</b> to an address above (…:8080/watch) and click once. They hear the sound and see the picture move with it, about a second behind.</p>
   </section>
 
+  <section class="pane" id="link">
+    <h2>Server link</h2>
+    <div class="line big">
+      <span id="linkDot" class="dot"></span><span id="linkState">–</span>
+      <button id="linkSetup" title="Set up the WireGuard link to your server from the block its wireguard.sh printed">Set up…</button>
+    </div>
+    <div id="linkNote" class="hint"></div>
+    <div id="linkWarn" class="warn" hidden></div>
+    <div id="linkForm" hidden>
+      <p class="hint">On the server run <b>sudo ./wireguard.sh</b> (in deploy/watch) and paste the block it prints between its two dashed lines:</p>
+      <textarea id="linkText" rows="9" spellcheck="false" placeholder="[Interface]&#10;PrivateKey = …&#10;Address = 10.77.0.2/32&#10;&#10;[Peer]&#10;PublicKey = …&#10;Endpoint = …:51820&#10;AllowedIPs = 10.77.0.1/32"></textarea>
+      <div id="linkError" class="bad" hidden></div>
+      <div class="line">
+        <button id="linkInstall" class="primary" title="Windows asks once for administrator rights: to add the tunnel to WireGuard and one firewall rule">Install</button>
+        <button id="linkCancel">Cancel</button>
+        <button id="linkGet" title="Opens wireguard.com, where WireGuard for Windows is downloaded" hidden>Get WireGuard…</button>
+      </div>
+    </div>
+    <div class="line" id="linkMore" hidden>
+      <button id="linkRemove" title="Take the tunnel and the firewall rule off this computer">Remove</button>
+    </div>
+  </section>
+
   <section class="pane" id="output">
     <h2>Output window</h2>
     <div class="line big">

@@ -13,6 +13,7 @@ export const DEFAULT_CONFIG = {
   project: '',          // the .revuzz file that is open, if it was opened from disk
   recent: [],           // project files, newest first
   libraryDirs: [],      // folders searched for shaders and images a project's own folder doesn't hold
+  link: { port: 0, server: '' },   // the server link the app set up: the page port its firewall rule is for, and the server's address on it
 };
 
 const port = (v, def) => (Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 65535 ? Number(v) : def);
@@ -37,6 +38,10 @@ export function cleanConfig(c) {
     project: typeof c?.project === 'string' && c.project.length < 1000 ? c.project : '',
     recent: paths(c?.recent, 10),
     libraryDirs: paths(c?.libraryDirs, 20),
+    link: {
+      port: port(c?.link?.port, 0),
+      server: typeof c?.link?.server === 'string' && /^[0-9.]{7,15}$/.test(c.link.server) ? c.link.server : '',
+    },
   };
   return cfg;
 }
