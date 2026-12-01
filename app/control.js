@@ -52,6 +52,8 @@ function render() {
   $('fullscreen').checked = st.output.open ? st.output.fullscreen : o.fullscreen;
   $('onTop').checked = o.onTop; $('autoOpen').checked = o.autoOpen;
 
+  renderLink();
+
   $('angle').value = c.angle;
   $('angleNote').hidden = c.angle === st.angleNow;
   $('version').textContent = `ReVuzzJS ${st.version}`;
@@ -69,8 +71,57 @@ function renderStats() {
   $('viewers').textContent = s ? String(s.browsers) : '–';
   $('watching').textContent = s ? `${s.watchers} watching · ${s.audio ? `sound ${(s.audioBytes / s.seconds * 8 / 1000).toFixed(0)} kb/s` : 'no sound sent'}` : '–';
   $('senderOpen').disabled = !st?.running;
+  renderLink();
   if (st?.running) $('dot').className = 'dot ' + (s?.packets ? 'ok' : 'warn');
 }
+
+// The link to a server for viewers over the internet.
+let linkOpen = false, linkError = '';
+function renderLink() {
+  const l = st?.link;
+  if (!l) return;
+  const s = st.running ? st.stats : null, c = st.config;
+  const on = !!l.address, installed = l.service === 'running' || l.service === 'stopped';
+  $('linkDot').className = 'dot ' + (on ? 'ok' : installed ? 'warn' : '');
+  $('linkState').textContent = l.busy ? 'working…' : on ? `on · ${l.address}`
+    : l.service === 'running' ? 'starting…' : l.service === 'stopped' ? 'switched off' : 'not set up';
+  $('linkNote').textContent = on
+    ? (s?.relays ? `The server is passing the stream on: ${s.watchers} watching.`
+      : st.running ? 'Up. The server connects when someone opens the watch page.' : 'Up. Start the bridge to go live.')
+    : l.service === 'stopped' ? 'The tunnel is installed but not running: Activate "revuzz" in the WireGuard window, or set it up again.'
+    : l.canSetup ? 'For viewers over the internet through a server you run (deploy/watch). Set up once; it then stays on.'
+    : 'For viewers over the internet through a server you run. The app sets this up on Windows; elsewhere see deploy/watch.';
+  const stale = on && c.link.port && c.link.port !== c.httpPort;
+  $('linkWarn').hidden = !stale;
+  $('linkWarn').textContent = stale ? `The server is let in on port ${c.link.port}, but the page is on ${c.httpPort} now. Set up again to move it.` : '';
+  $('linkSetup').hidden = !l.canSetup || linkOpen;
+  $('linkSetup').textContent = installed || on ? 'Set up again…' : 'Set up…';
+  $('linkSetup').disabled = l.busy;
+  $('linkForm').hidden = !linkOpen;
+  $('linkGet').hidden = l.wireguard;
+  $('linkInstall').disabled = l.busy || !l.wireguard;
+  $('linkInstall').textContent = l.busy ? 'working…' : 'Install';
+  const error = linkError || (linkOpen && !l.wireguard ? 'WireGuard for Windows is not installed yet. Get it, install it, and come back here: no need to add anything in its window.' : '');
+  $('linkError').hidden = !error;
+  $('linkError').textContent = error;
+  $('linkMore').hidden = !l.canSetup || linkOpen || !(installed || on);
+  $('linkRemove').disabled = l.busy;
+}
+$('linkSetup').onclick = () => { linkOpen = true; linkError = ''; renderLink(); $('linkText').focus(); };
+$('linkCancel').onclick = () => { linkOpen = false; linkError = ''; $('linkText').value = ''; renderLink(); };
+$('linkGet').onclick = () => api.request('link-get-wireguard');
+$('linkInstall').onclick = async () => {
+  linkError = ''; renderLink();
+  const r = await api.request('link-setup', $('linkText').value);
+  if (r?.ok) { linkOpen = false; $('linkText').value = ''; } else linkError = r?.error || 'It did not work.';
+  renderLink();
+};
+$('linkRemove').onclick = async () => {
+  const r = await api.request('link-remove');
+  linkError = '';
+  if (r && !r.ok && r.error) { linkOpen = true; linkError = r.error; }
+  renderLink();
+};
 
 async function toggleBridge() {
   if (busy) return;

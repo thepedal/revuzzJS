@@ -165,8 +165,8 @@ cat <<OUT
 
 Done on the server. Now the PC, once:
 
-1. In WireGuard for Windows: Add Tunnel > Add empty tunnel..., name it ${NAME}, and replace
-   what is in the box with everything between the lines:
+Install WireGuard for Windows (https://www.wireguard.com/install/), then in the ReVuzzJS app,
+under Server link, press "Set up...", paste everything between the lines, and press Install:
 
 --------------------------------------------------------------
 [Interface]
@@ -180,10 +180,11 @@ AllowedIPs = ${SERVER_IP}/32
 PersistentKeepalive = 25
 --------------------------------------------------------------
 
-   Save, then Activate. It stays on from then, across restarts.
+That is all: the app adds the tunnel and the firewall rule, and the link stays on from then.
 
-2. In PowerShell opened as administrator, let this server (and nothing else) reach the page port
-   over the link:
+By hand instead: in WireGuard for Windows, Add Tunnel > Add empty tunnel..., name it ${NAME},
+replace what is in the box with the block, Save, Activate. Then, in PowerShell opened as
+administrator, let this server (and nothing else) reach the page port over the link:
 
    New-NetFirewallRule -DisplayName "ReVuzzJS viewers (WireGuard)" -Direction Inbound -Action Allow -Protocol TCP -LocalPort ${PC_PORT} -RemoteAddress ${SERVER_IP}
 

@@ -17,6 +17,7 @@
 
 import { app, BrowserWindow, WebContentsView, ipcMain, screen, shell, Menu, clipboard, dialog, session, desktopCapturer } from 'electron';
 import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,6 +26,7 @@ import { createBridge } from '../lib/bridge.js';
 import { cleanConfig, outputUrl, controlUrl } from './config.js';
 import * as proj from './project.js';
 import { createLive } from './live.js';
+import * as link from './link.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const configFile = path.join(app.getPath('userData'), 'config.json');
@@ -75,6 +77,7 @@ function state() {
         (d.id === screen.getPrimaryDisplay().id ? ' (main)' : ''),
     })),
     project: { name: project.name, path: project.path, dirty: project.dirty },
+    link: linkState,
     version: app.getVersion(), angleNow: app.commandLine.getSwitchValue('use-angle') || 'default',
   };
 }
@@ -111,6 +114,82 @@ async function stopBridge() {
   lastStats = null;
   showPanels();
   push();
+}
+
+// ---- the link to a server for viewers over the internet (app/link.js) -------------------------
+const programFiles = process.env.ProgramFiles || 'C:\\Program Files';
+let linkState = {
+  canSetup: process.platform === 'win32',
+  address: '',            // this computer's address on the link, '' while it is off
+  service: 'unknown',     // WireGuard's tunnel service: running, stopped, none, unknown
+  wireguard: false,       // is WireGuard for Windows installed
+  busy: false,
+};
+const run = (file, args) => new Promise((resolve) => {
+  execFile(file, args, { windowsHide: true, timeout: 120000 }, (err, stdout) => resolve({ code: err ? (err.code ?? 1) : 0, stdout: String(stdout ?? '') }));
+});
+async function checkLink() {
+  const next = { ...linkState, address: link.linkAddress(os.networkInterfaces()) };
+  if (process.platform === 'win32') {
+    next.wireguard = fs.existsSync(path.join(programFiles, 'WireGuard', 'wireguard.exe'));
+    const sc = await run('sc.exe', ['query', link.SERVICE_NAME]);
+    next.service = link.serviceState(sc.code, sc.stdout);
+  }
+  next.busy = linkState.busy;
+  const changed = JSON.stringify(next) !== JSON.stringify(linkState);
+  linkState = next;
+  if (changed) push();
+}
+// Run one of link.js's scripts as administrator and read how it went.
+async function elevated(script, token) {
+  linkState = { ...linkState, busy: true }; push();
+  try {
+    await run('powershell.exe', link.elevatedArgs(script));
+    let text = '';
+    try { text = fs.readFileSync(path.join(programFiles, link.DATA_DIR, link.RESULT_FILE), 'utf8'); } catch {}
+    const r = link.readResult(text, token);
+    // No word from this run at all: the administrator prompt was answered No, or never shown.
+    if (!r.ok && !text.includes(token)) r.error = 'Nothing was changed: Windows did not get a Yes at its administrator prompt.';
+    return r;
+  } finally {
+    linkState = { ...linkState, busy: false };
+    await checkLink();
+    push();
+  }
+}
+async function setupLink(text) {
+  if (process.platform !== 'win32') return { ok: false, error: 'The app sets the link up on Windows only.' };
+  if (linkState.busy) return { ok: false, error: 'Already working on it.' };
+  const parsed = link.parseLinkConfig(text);
+  if (!parsed.ok) return parsed;
+  if (!linkState.wireguard) return { ok: false, error: 'WireGuard for Windows is not installed yet.' };
+  const token = crypto.randomBytes(8).toString('hex');
+  const r = await elevated(link.setupScript({ conf: parsed.conf, serverAddress: parsed.serverAddress, httpPort: config.httpPort, token }), token);
+  if (r.ok) {
+    config = cleanConfig({ ...config, link: { port: config.httpPort, server: parsed.serverAddress } });
+    saveConfig();
+    log(`server link: set up, to ${parsed.endpoint}; the server (${parsed.serverAddress}) may reach port ${config.httpPort}`);
+    push();
+  } else log(`server link: not set up: ${r.error}`);
+  return r;
+}
+async function removeLink() {
+  if (process.platform !== 'win32' || linkState.busy) return { ok: false, error: '' };
+  const { response } = await dialog.showMessageBox(control, {
+    type: 'question', buttons: ['Remove the link', 'Cancel'], defaultId: 1, cancelId: 1,
+    message: 'Remove the link to the server?',
+    detail: 'Viewers over the internet will see "Not live right now" until a link is set up again. The server is not changed.',
+  });
+  if (response !== 0) return { ok: false, error: '' };
+  const token = crypto.randomBytes(8).toString('hex');
+  const r = await elevated(link.removeScript({ token }), token);
+  if (r.ok) {
+    config = cleanConfig({ ...config, link: { port: 0, server: '' } });
+    saveConfig();
+    log('server link: removed');
+    push();
+  } else log(`server link: not removed: ${r.error}`);
+  return r;
 }
 
 // ---- windows --------------------------------------------------------------------------------
@@ -602,6 +681,9 @@ const handlers = {
   'project-save-as': () => { saveProjectAs(); },
   'project-reload': () => { reloadProject(); },
   'project-close': () => { closeProject(); },
+  'link-setup': (text) => setupLink(text),
+  'link-remove': () => removeLink(),
+  'link-get-wireguard': () => { shell.openExternal(link.WIREGUARD_URL); },
 };
 for (const [name, fn] of Object.entries(handlers)) {
   ipcMain.handle(name, (e, arg) => {
@@ -628,6 +710,8 @@ else {
     openFromArgs(process.argv);
     setInterval(syncProject, 1500);
     setInterval(syncLive, 300);
+    checkLink();
+    setInterval(checkLink, 3000);
   });
   app.on('before-quit', () => { quitting = true; });
   app.on('window-all-closed', () => app.quit());
