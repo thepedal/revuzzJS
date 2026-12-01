@@ -2,7 +2,9 @@
 // Windows PC sends the sound and data once however many people watch.
 //
 //   viewers ── nginx :443 /stream ──> this relay ──one WebSocket──> 127.0.0.1:8090/stream
-//                                     (127.0.0.1:8091)              (the SSH tunnel to the bridge)
+//                                     (127.0.0.1:8091)              (the bridge: an SSH tunnel's end,
+//                                                                    or ws://10.77.0.2:8080/stream
+//                                                                    over the WireGuard link)
 //
 // It only ever reads from the bridge's /stream, the same address a viewer would use, and it ignores
 // whatever a viewer sends, so it gives viewers no way to the sound sender or to anything that
@@ -29,6 +31,8 @@ export const RELAY_DEFAULTS = {
   linger: 10000,          // ms the bridge connection is kept after the last viewer leaves
   retry: 1000,            // ms between tries while the bridge cannot be reached
   ping: 30000,            // ms between checks that each viewer is still there
+  bridgePing: 5000,       // ms between checks that the bridge is still there: a PC that went to sleep
+                          // or lost its network closes nothing, it just stops answering
   skipAbove: 1024 * 1024, // bytes waiting for one viewer above which sound and data are skipped for them
   dropAbove: 8 * 1024 * 1024, // ... and above which that viewer is disconnected
 };
@@ -48,7 +52,7 @@ export function createRelay(options = {}) {
   const relay = new EventEmitter();
   const log = (line) => relay.emit('log', line);
   let server = null, wss = null, up = null, upOpen = false, wasOpen = false;
-  let retryTimer = null, lingerTimer = null, pingTimer = null, reportTimer = null;
+  let retryTimer = null, lingerTimer = null, pingTimer = null, reportTimer = null, bridgeTimer = null;
   let kept = {};                                        // { live, sync }: the newest of each, as text
   let reported = -1, frames = 0, skipped = 0;
 
@@ -82,6 +86,17 @@ export function createRelay(options = {}) {
       upOpen = wasOpen = true; reported = -1;
       log('bridge connected');
       report();
+      // Ask now and then whether the bridge is still there, and let go of one that did not answer.
+      let answered = true;
+      ws.on('pong', () => { answered = true; });
+      clearInterval(bridgeTimer);
+      bridgeTimer = setInterval(() => {
+        if (ws !== up) return;
+        if (!answered) { log('bridge stopped answering'); ws.terminate(); return; }
+        answered = false;
+        ws.ping();
+      }, opts.bridgePing);
+      bridgeTimer.unref();
     });
     ws.on('message', (data, isBinary) => {
       if (ws !== up || !wss) return;
@@ -94,6 +109,7 @@ export function createRelay(options = {}) {
     ws.on('close', () => {
       if (ws !== up) return;
       up = null; upOpen = false;
+      clearInterval(bridgeTimer); bridgeTimer = null;
       if (wasOpen) {
         log('bridge gone');
         wasOpen = false;
@@ -108,6 +124,7 @@ export function createRelay(options = {}) {
   function disconnect() {
     clearTimeout(retryTimer); retryTimer = null;
     clearTimeout(reportTimer); reportTimer = null;
+    clearInterval(bridgeTimer); bridgeTimer = null;
     const ws = up;
     up = null; upOpen = false; wasOpen = false;
     kept = {};

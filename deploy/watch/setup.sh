@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Put https in front of a ReVuzzJS bridge that reaches this server through an SSH tunnel, so
-# people can open its /watch page from anywhere. Run it from this folder, on the server:
+# Put https in front of a ReVuzzJS bridge that this server reaches over a WireGuard link (see
+# wireguard.sh) or an SSH tunnel, so people can open its /watch page from anywhere. Run it from
+# this folder, on the server:
 #
 #   sudo ./setup.sh [hostname] [email]
 #   sudo ./setup.sh watch.colonycollapse.net you@example.org
@@ -21,6 +22,10 @@ HOST="${1:-watch.colonycollapse.net}"
 EMAIL="${2:-}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 TEMPLATE_HOST="watch.colonycollapse.net"
+# Where the bridge is, as host:port. wireguard.sh writes the PC's address on the link here;
+# without it, the bridge is expected at the server end of an SSH tunnel.
+BRIDGE="127.0.0.1:8090"
+[[ -s /etc/revuzz-watch/bridge ]] && BRIDGE="$(cat /etc/revuzz-watch/bridge)"
 
 [[ $EUID -eq 0 ]] || { echo "run as root (sudo)" >&2; exit 1; }
 
@@ -40,7 +45,8 @@ echo "==> relay"
 install -d /opt/revuzz-relay/node_modules
 install -m 0644 "$HERE/relay.mjs" /opt/revuzz-relay/relay.mjs
 ln -sfn /usr/share/nodejs/ws /opt/revuzz-relay/node_modules/ws
-sed "s|/usr/bin/node|${NODE}|" "$HERE/revuzz-relay.service" > /etc/systemd/system/revuzz-relay.service
+sed -e "s|/usr/bin/node|${NODE}|" -e "s|--upstream ws://[^ ]*/stream|--upstream ws://${BRIDGE}/stream|" \
+  "$HERE/revuzz-relay.service" > /etc/systemd/system/revuzz-relay.service
 systemctl daemon-reload
 systemctl enable revuzz-relay
 systemctl restart revuzz-relay
@@ -70,7 +76,9 @@ NGINX
     --agree-tos --non-interactive "${ACCOUNT[@]}" \
     --deploy-hook "systemctl reload nginx"
 fi
-sed "s|${TEMPLATE_HOST}|${HOST}|g" "$HERE/nginx/${TEMPLATE_HOST}.conf" > "$SITE"
+sed -e "s|${TEMPLATE_HOST}|${HOST}|g" \
+    -e "/^upstream revuzz_bridge/,/^}/ s|server [^;]*;|server ${BRIDGE};|" \
+    "$HERE/nginx/${TEMPLATE_HOST}.conf" > "$SITE"
 nginx -t
 systemctl reload nginx
 
@@ -88,5 +96,11 @@ fi
 
 echo
 echo "Done. Viewers: https://${HOST}/"
-echo "It says \"Not live right now\" until the tunnel from the Windows PC is up:"
-echo "  ssh -N -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -R 127.0.0.1:8090:localhost:8080 <you>@${HOST}"
+if [[ "$BRIDGE" == "127.0.0.1:8090" ]]; then
+  echo "It says \"Not live right now\" until the PC is linked. Best: sudo ./wireguard.sh (once, then"
+  echo "nothing to start by hand). Or an SSH tunnel from the PC each time:"
+  echo "  ssh -N -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -R 127.0.0.1:8090:localhost:8080 <you>@${HOST}"
+else
+  echo "It reads from the PC at ${BRIDGE} over the WireGuard link, and says \"Not live right now\""
+  echo "while the ReVuzzJS app is closed."
+fi

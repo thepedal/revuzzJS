@@ -4,18 +4,20 @@ This puts the bridge's `/watch` page (sound and picture in step, drawn in the vi
 on the internet through a server you run, with https:
 
 ```
-Windows PC                                   Debian server
-ReVuzzJS app (bridge, port 8080) ──SSH tunnel──> 127.0.0.1:8090 <── relay ──┐
-                                                       ^                   nginx :443 <── viewers
-                                                       └──── file cache ───┘   https://watch.colonycollapse.net/
+Windows PC                                      Debian server
+ReVuzzJS app (bridge, port 8080) <══WireGuard link══ relay ──────┐
+        10.77.0.2                      10.77.0.1  ^             nginx :443 <── viewers
+                                                  └─ file cache ─┘   https://watch.colonycollapse.net/
 ```
 
-The PC connects out to the server; nothing is opened on the PC or your router. The PC sends the
-sound and data **once**: a small relay on the server (`relay.mjs`, the `revuzz-relay` service) hands
-that one stream on to every viewer, and nginx keeps a copy of each file of the page and the project
-after the first viewer fetched it. So an audience of hundreds costs your upload the same as one
-viewer. On the server only nginx faces the internet, and it lets viewers read the page and the
-stream and nothing else.
+The PC and the server are joined by a private WireGuard link that is set up once, comes up by
+itself when either machine starts, and finds its way back after sleep, a Wi-Fi drop or a change of
+network. Going live is then just opening the app. The PC dials out to the server; nothing is opened
+on your router, and on the PC only the server can reach the page port. The PC sends the sound and
+data **once**: a small relay on the server (`relay.mjs`, the `revuzz-relay` service) hands that one
+stream on to every viewer, and nginx keeps a copy of each file of the page and the project after the
+first viewer fetched it. So an audience of hundreds costs your upload the same as one viewer. On the
+server only nginx faces viewers, and it lets them read the page and the stream and nothing else.
 
 ## Once: the server
 
@@ -33,23 +35,109 @@ stream and nothing else.
    Both arguments are optional (the email is for Let's Encrypt's expiry warnings). It adds one nginx
    site, a certificate and the relay service, and leaves the MediaMTX site alone. It ends with
    `relay: running`.
+3. The link to the PC:
 
-The same three lines install a newer version over an older one (the first version had no relay):
-run them again after a `git pull`. Nothing changes on the PC.
+   ```bash
+   sudo ./wireguard.sh
+   ```
+
+   It installs WireGuard, opens its one UDP port (51820), lets the PC's answers in through this
+   server's firewall, points the relay and nginx at the PC's address on the link, and prints a block of config for the PC and one PowerShell line. Keep that
+   output for the next part. Running it again prints the same again and changes nothing.
+
+   If your server's provider has its own firewall in front of the machine, allow UDP 51820 in
+   there too.
+
+   **A server with Shorewall.** Shorewall drops traffic on a link it has not been told about, the
+   PC's answers included, so `curl` to the PC hangs although the link is up. `wireguard.sh` sees
+   Shorewall and prints these lines too. Add them once (zone names other than `wg` are yours to
+   keep: `net` below stands for your internet zone):
+
+   ```
+   # /etc/shorewall/zones
+   wg      ipv4
+
+   # /etc/shorewall/interfaces     ("optional": Shorewall starts whether or not the link is up)
+   wg      revuzz      optional
+
+   # /etc/shorewall/policy         (above the last "all all" line)
+   $FW     wg      ACCEPT
+   wg      all     DROP
+
+   # /etc/shorewall/rules          (if WireGuard's port is not open yet)
+   ACCEPT  net     $FW     udp     51820
+   ```
+
+   ```bash
+   sudo shorewall check && sudo shorewall reload
+   ```
+
+   The server may then open connections to the PC and hear the answers; the PC may open none to
+   the server. If your `interfaces` file has no `?FORMAT 2` line at its top, it is in the older
+   layout and the line is `wg  revuzz  detect  optional`. On other servers the script adds the one
+   firewall rule this needs by itself, along with the link.
+
+Steps 2 and 3 also install a newer version over an older one: run them again after a `git pull`, in
+either order.
 
 `https://watch.colonycollapse.net/` now says "Not live right now".
+
+## Once: the PC
+
+1. Install [WireGuard for Windows](https://www.wireguard.com/install/).
+2. Open it, click the arrow beside **Add Tunnel** and choose **Add empty tunnel…**. Name it
+   `revuzz`, delete what is in the box, and paste the block `wireguard.sh` printed between its two
+   dashed lines. **Save**, then **Activate**. The status turns to Active, and it stays on from then,
+   across restarts, with nothing to start by hand. It carries only traffic between the PC and the
+   server's private address: your other traffic does not go through it.
+3. Open PowerShell as administrator (right-click Start, **Terminal (Admin)**) and paste the line
+   `wireguard.sh` printed:
+
+   ```
+   New-NetFirewallRule -DisplayName "ReVuzzJS viewers (WireGuard)" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8080 -RemoteAddress 10.77.0.1
+   ```
+
+   That lets the server, and only the server, reach the app's page port.
+4. Check, on the server, with the ReVuzzJS app open on the PC:
+
+   ```bash
+   sudo wg show revuzz                                                       # latest handshake: a few seconds ago
+   curl -s -o /dev/null -w '%{http_code}\n' http://10.77.0.2:8080/watch      # 200
+   ```
+
+If `wg show` has no "latest handshake" line, the PC is not getting through to the server: check the
+tunnel is Active on the PC and that UDP 51820 is allowed in at the server. If the handshake is there
+but `curl` hangs, run `curl.exe -s -o NUL -w "%{http_code}\n" http://10.77.0.2:8080/watch` on the PC:
+if that prints 200, the server's own firewall is dropping the PC's answers (with Shorewall, see
+"A server with Shorewall" above). Otherwise it is Windows Firewall on the PC: check step 3, and in **Windows Defender Firewall
+with Advanced Security > Inbound Rules** look for a rule named ReVuzzJS (or Electron) with a red
+"block" sign, which Windows adds if its "allow this app?" question was once cancelled, and delete it.
+If `curl` says "connection refused", the link is fine and the app is closed.
+
+To make the key pair on the PC instead, so that its private key never leaves it: do step 2 first
+without pasting anything, copy the **Public key** shown above the box, run
+`sudo ./wireguard.sh <that key>` on the server, and paste everything from its block except the
+`PrivateKey` line, which you leave as WireGuard wrote it.
 
 ## Each time: go live from the PC
 
 1. Start the ReVuzzJS app, open **Sound sender…** and press **Start**.
-2. In a terminal (Windows has `ssh` built in), with your own server login:
+2. Viewers open `https://watch.colonycollapse.net/` and click once for sound.
 
-   ```
-   ssh -N -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -R 127.0.0.1:8090:localhost:8080 you@watch.colonycollapse.net
-   ```
+Close the app to go off air.
 
-   It prints nothing and stays running: that is the tunnel. Close it (Ctrl+C) to go off air.
-3. Viewers open `https://watch.colonycollapse.net/` and click once for sound.
+## Without WireGuard: an SSH tunnel
+
+Before the WireGuard link, the PC reached the server with an SSH tunnel started by hand each time.
+It still works on a server where `wireguard.sh` has not been run (or after
+`sudo ./wireguard.sh --remove`). In a terminal on the PC, with your own server login:
+
+```
+ssh -N -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -R 127.0.0.1:8090:localhost:8080 you@watch.colonycollapse.net
+```
+
+It prints nothing and stays running; Ctrl+C goes off air. Its weakness is that a tunnel that was
+not closed cleanly can keep holding port 8090 on the server and block the next one.
 
 ## Good to know
 
@@ -68,16 +156,24 @@ run them again after a `git pull`. Nothing changes on the PC.
   answers 404 for those and 405 for anything but reading, the relay only reads from the bridge and
   ignores whatever a viewer sends, and the bridge itself refuses a sender that arrives through a
   proxy.
-- If the tunnel drops mid-show, viewers stay on the page with the picture standing still, and carry
-  on by themselves when it is back. Someone opening the page meanwhile sees "Not live right now".
+- If the PC drops off mid-show (sleep, Wi-Fi), viewers stay on the page with the picture standing
+  still, and carry on by themselves when it is back, with nothing to restart on either end. The
+  relay notices within about ten seconds. Someone opening the page meanwhile sees "Not live right
+  now", after a wait of about five seconds.
+- Over the link the server can read what a viewer can and no more: the sound sender only answers
+  the PC itself, and the app's controls are not on the page port at all.
 - A change of project, shader or image reaches viewers at once (its address changes). A video
   replaced on the PC under the same file name can take up to ten minutes to reach viewers, as the
   server keeps videos that long; so can a new app version's three.js.
-- If the page port in the app is not 8080, change the `8080` in the ssh command to match.
+- If the page port in the app is not 8080, run `sudo PC_PORT=<port> ./wireguard.sh` on the server
+  and use the PowerShell line it prints (or change the `8080` in the ssh command).
+- The link uses the private addresses 10.77.0.1 (server) and 10.77.0.2 (PC) and UDP port 51820. If
+  either clashes with something of yours: `sudo WG_NET=10.99.0 WG_PORT=51900 ./wireguard.sh`.
 
 ## Looking at the server
 
 ```bash
+sudo wg show revuzz                      # the link: "latest handshake" says when the PC was last heard
 systemctl status revuzz-relay            # is the relay running
 journalctl -u revuzz-relay -f            # viewers coming and going, the bridge connecting
 curl -s 127.0.0.1:8091/relay/health      # {"viewers":12,"bridge":true,...}

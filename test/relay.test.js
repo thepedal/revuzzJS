@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
-import { WebSocket } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
 import { createBridge } from '../lib/bridge.js';
 import { createRelay } from '../deploy/watch/relay.mjs';
 import { KIND_DATA, KIND_AUDIO, parseFrame, parseSync } from '../public/sync.js';
@@ -140,6 +140,26 @@ test('viewers stay through a break in the bridge and carry on when it is back', 
   await until(() => v.frames.length === 1, 'a frame after the break');
   assert.deepEqual(names(v), ['/b1']);
   await p.stop();
+});
+
+test('a bridge that stops answering without closing (the PC asleep, the link down) is let go and tried again', async () => {
+  // Stands in for the bridge: takes the connection and never answers a ping.
+  const silent = new WebSocketServer({ port: HTTP + 50, autoPong: false });
+  let connections = 0;
+  silent.on('connection', (ws) => { connections++; ws.send('{"sync":1,"audio":{"codec":"opus"}}'); });
+  await once(silent, 'listening');
+  const relay = createRelay({ port: RELAY + 50, upstream: `ws://127.0.0.1:${HTTP + 50}/stream`, retry: 30, linger: 80, bridgePing: 40 });
+  const logs = [];
+  relay.on('log', (line) => logs.push(line));
+  await relay.start();
+  const v = await viewer(RELAY + 50);
+  await until(() => connections >= 2, 'a second try at the bridge');
+  assert.ok(logs.includes('bridge stopped answering'));
+  await until(() => v.texts.some((t) => parseSync(t)?.audio === null), 'word that the sound stopped');
+  assert.equal(v.ws.readyState, 1);
+  await relay.stop();
+  for (const ws of silent.clients) ws.terminate();
+  await new Promise((r) => silent.close(r));
 });
 
 test('the relay lets the bridge go when nobody watches, and takes no more than its limit', async () => {
