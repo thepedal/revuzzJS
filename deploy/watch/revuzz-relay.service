@@ -1,0 +1,32 @@
+# The ReVuzzJS relay (relay.mjs): hands the bridge's stream on to every viewer, so the PC sends it
+# once. setup.sh installs this as /etc/systemd/system/revuzz-relay.service.
+#   systemctl status revuzz-relay        journalctl -u revuzz-relay -f
+
+[Unit]
+Description=ReVuzzJS relay (one stream from the bridge, handed on to every viewer)
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+ExecStart=/usr/bin/node /opt/revuzz-relay/relay.mjs --port 8091 --upstream ws://127.0.0.1:8090/stream
+Restart=always
+RestartSec=2
+LimitNOFILE=65536
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
