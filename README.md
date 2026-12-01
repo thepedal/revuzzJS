@@ -86,7 +86,7 @@ reaches that time (`public/sync.js` has the format). Changes of scene, routing a
 delayed yet, so they reach a viewer about a second before the sound they were made to.
 
 Over the internet: [deploy/watch](deploy/watch/README.md) puts `/watch` behind https on a server
-you run, through an SSH tunnel from this computer; the server hands the one stream on to every
+you run, over a WireGuard link from this computer; the server hands the one stream on to every
 viewer, so the size of the audience does not touch this computer's upload. Layers
 that simulate (flock, fluid) run on their own in each browser, so two viewers see similar motion,
 not the same.

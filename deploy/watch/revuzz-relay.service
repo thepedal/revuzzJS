@@ -1,5 +1,6 @@
 # The ReVuzzJS relay (relay.mjs): hands the bridge's stream on to every viewer, so the PC sends it
-# once. setup.sh installs this as /etc/systemd/system/revuzz-relay.service.
+# once. setup.sh installs this as /etc/systemd/system/revuzz-relay.service, with --upstream set to
+# where the bridge is (the SSH tunnel as written here, or the PC's WireGuard address).
 #   systemctl status revuzz-relay        journalctl -u revuzz-relay -f
 
 [Unit]
