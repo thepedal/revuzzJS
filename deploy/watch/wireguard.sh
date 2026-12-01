@@ -91,6 +91,21 @@ elif [[ ! -s "$ETC/${NAME}-pc.pub" ]]; then
 fi
 PC_PUB="$(cat "$ETC/${NAME}-pc.pub")"
 
+# A firewall here that drops what it was not told to accept would also drop the PC's answers as
+# they come in over the link. Accept those, and only those: answers to what this server asked the
+# PC. The rule comes and goes with the link.
+# Shorewall rebuilds every rule when it reloads, so there the link has to be named in its own
+# files instead: this script prints the lines and leaves Shorewall's files alone.
+HOOKS=""
+SHOREWALL=0
+if command -v shorewall >/dev/null 2>&1 || [[ -f /etc/shorewall/shorewall.conf ]]; then
+  SHOREWALL=1
+elif command -v iptables >/dev/null 2>&1; then
+  RULE="INPUT -i %i -s ${PC_IP} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
+  HOOKS="PostUp = iptables -C ${RULE} 2>/dev/null || iptables -I ${RULE}
+PreDown = iptables -D ${RULE} 2>/dev/null || true"
+fi
+
 echo "==> the link (${NAME}: ${SERVER_IP} here, ${PC_IP} on the PC, UDP ${WG_PORT})"
 cat > "$ETC/${NAME}.conf" <<CONF
 # ReVuzzJS: the link to the Windows PC. Written by deploy/watch/wireguard.sh.
@@ -98,6 +113,7 @@ cat > "$ETC/${NAME}.conf" <<CONF
 Address = ${SERVER_IP}/32
 ListenPort = ${WG_PORT}
 PrivateKey = $(cat "$ETC/${NAME}-server.key")
+${HOOKS}
 
 # The Windows PC. It dials in, so no address for it is needed here.
 [Peer]
@@ -124,6 +140,25 @@ if [[ -s "$ETC/${NAME}-pc.key" ]]; then
   PC_KEY_LINE="PrivateKey = $(cat "$ETC/${NAME}-pc.key")"
 else
   PC_KEY_LINE="PrivateKey = (keep the line WireGuard on the PC wrote here)"
+fi
+
+if [[ $SHOREWALL -eq 1 ]]; then
+  cat <<OUT
+
+This server runs Shorewall, which drops traffic on a link it has not been told about, the PC's
+answers included. Tell it about the link, once (deploy/watch/README.md, "A server with Shorewall",
+says the same with more words):
+
+  /etc/shorewall/zones         add the line:   wg      ipv4
+  /etc/shorewall/interfaces    add the line:   wg      ${NAME}      optional
+  /etc/shorewall/policy        add, above the last "all all" line:
+                                               \$FW     wg      ACCEPT
+                                               wg      all     DROP
+  /etc/shorewall/rules         if it is not there yet (use your internet zone's name for "net"):
+                                               ACCEPT  net     \$FW     udp     ${WG_PORT}
+
+  sudo shorewall check && sudo shorewall reload
+OUT
 fi
 
 cat <<OUT

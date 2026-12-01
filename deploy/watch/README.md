@@ -41,12 +41,41 @@ server only nginx faces viewers, and it lets them read the page and the stream a
    sudo ./wireguard.sh
    ```
 
-   It installs WireGuard, opens its one UDP port (51820), points the relay and nginx at the PC's
-   address on the link, and prints a block of config for the PC and one PowerShell line. Keep that
+   It installs WireGuard, opens its one UDP port (51820), lets the PC's answers in through this
+   server's firewall, points the relay and nginx at the PC's address on the link, and prints a block of config for the PC and one PowerShell line. Keep that
    output for the next part. Running it again prints the same again and changes nothing.
 
    If your server's provider has its own firewall in front of the machine, allow UDP 51820 in
    there too.
+
+   **A server with Shorewall.** Shorewall drops traffic on a link it has not been told about, the
+   PC's answers included, so `curl` to the PC hangs although the link is up. `wireguard.sh` sees
+   Shorewall and prints these lines too. Add them once (zone names other than `wg` are yours to
+   keep: `net` below stands for your internet zone):
+
+   ```
+   # /etc/shorewall/zones
+   wg      ipv4
+
+   # /etc/shorewall/interfaces     ("optional": Shorewall starts whether or not the link is up)
+   wg      revuzz      optional
+
+   # /etc/shorewall/policy         (above the last "all all" line)
+   $FW     wg      ACCEPT
+   wg      all     DROP
+
+   # /etc/shorewall/rules          (if WireGuard's port is not open yet)
+   ACCEPT  net     $FW     udp     51820
+   ```
+
+   ```bash
+   sudo shorewall check && sudo shorewall reload
+   ```
+
+   The server may then open connections to the PC and hear the answers; the PC may open none to
+   the server. If your `interfaces` file has no `?FORMAT 2` line at its top, it is in the older
+   layout and the line is `wg  revuzz  detect  optional`. On other servers the script adds the one
+   firewall rule this needs by itself, along with the link.
 
 Steps 2 and 3 also install a newer version over an older one: run them again after a `git pull`, in
 either order.
@@ -78,7 +107,9 @@ either order.
 
 If `wg show` has no "latest handshake" line, the PC is not getting through to the server: check the
 tunnel is Active on the PC and that UDP 51820 is allowed in at the server. If the handshake is there
-but `curl` hangs, it is Windows Firewall on the PC: check step 3, and in **Windows Defender Firewall
+but `curl` hangs, run `curl.exe -s -o NUL -w "%{http_code}\n" http://10.77.0.2:8080/watch` on the PC:
+if that prints 200, the server's own firewall is dropping the PC's answers (with Shorewall, see
+"A server with Shorewall" above). Otherwise it is Windows Firewall on the PC: check step 3, and in **Windows Defender Firewall
 with Advanced Security > Inbound Rules** look for a rule named ReVuzzJS (or Electron) with a red
 "block" sign, which Windows adds if its "allow this app?" question was once cancelled, and delete it.
 If `curl` says "connection refused", the link is fine and the app is closed.
