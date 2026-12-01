@@ -91,3 +91,11 @@ body.dock #paneRouting select { width: 100%; min-width: 200px; }
 body.dock #paneRouting td.gain { width: 56px; }
 body.dock #paneRouting td:last-child { width: 26px; }
 :root:has(body.dock) { color-scheme: dark; }
+
+/* /watch: a viewer somewhere else (watch.js) */
+#watchStart { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 20; padding: 14px 22px;
+  font: 600 16px system-ui, sans-serif; color: #e8ecf4; background: rgba(16, 19, 26, 0.9); border: 1px solid #4a5468;
+  border-radius: 8px; cursor: pointer; }
+#watchStart:hover { border-color: #7fd38a; }
+#watchHud { position: fixed; left: 10px; bottom: 8px; z-index: 20; font: 12px ui-monospace, monospace; color: #9aa4b8;
+  background: rgba(11, 13, 18, 0.6); padding: 3px 7px; border-radius: 4px; pointer-events: none; }

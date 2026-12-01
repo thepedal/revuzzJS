@@ -22,4 +22,4 @@ bridge.on('stats', (s) => {
   if (s.packets) console.log(`${s.packets} packets/${s.seconds}s, ${(s.bytes / s.seconds / 1024).toFixed(1)} KB/s, ` +
                              `${s.browsers} browser(s)`);
 });
-bridge.start().catch((err) => { console.error(err.message); process.exit(1); });
+bridge.start().then(() => console.log(`Sound:   ${bridge.sendUrl}  (open in Chrome or Edge on this computer to send sound to /watch)`)).catch((err) => { console.error(err.message); process.exit(1); });

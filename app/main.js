@@ -15,7 +15,7 @@
 //
 //   npm run app                        npm run app -- C:\songs\sprawl.revuzz
 
-import { app, BrowserWindow, WebContentsView, ipcMain, screen, shell, Menu, clipboard, dialog } from 'electron';
+import { app, BrowserWindow, WebContentsView, ipcMain, screen, shell, Menu, clipboard, dialog, session, desktopCapturer } from 'electron';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -45,7 +45,7 @@ if (config.angle !== 'default') app.commandLine.appendSwitch('use-angle', config
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 
-let control = null, panels = null, output = null, bridge = null;
+let control = null, panels = null, output = null, sender = null, bridge = null;
 let panelsRect = null;
 let lastError = '', lastStats = null, quitting = false;
 const logLines = [];
@@ -69,6 +69,7 @@ function state() {
     running: !!bridge?.running, error: lastError, config, stats: lastStats,
     pageUrl: `http://localhost:${config.httpPort}/`, lanUrls: lanUrls(),
     output: { open: !!output, fullscreen: !!output?.isFullScreen() },
+    sender: { open: !!sender },
     displays: screen.getAllDisplays().map((d, i) => ({
       id: d.id, label: `${i + 1}: ${d.label || 'display'} ${d.size.width}×${d.size.height}` +
         (d.id === screen.getPrimaryDisplay().id ? ' (main)' : ''),
@@ -97,6 +98,7 @@ async function startBridge() {
   try {
     await bridge.start();
     if (output) output.loadURL(outputUrl(config));       // the port may have changed
+    if (sender) sender.loadURL(bridge.sendUrl);          // and each start has a new sender key
     showPanels();
   } catch (e) {
     lastError = e.message;
@@ -186,6 +188,34 @@ function openOutput() {
   output.on('closed', () => { output = null; if (!quitting) push(); });
   output.loadURL(outputUrl(config));
   push();
+}
+
+// The sound sender (public/send.html): a small window that captures this computer's sound and gives
+// it to the bridge for /watch viewers. It has to stay open while sending, minimised or not.
+const isSendPage = (url) => { try { return isPage(url) && new URL(url).pathname === '/send.html'; } catch { return false; } };
+function openSender() {
+  if (sender) { sender.show(); sender.focus(); return; }
+  if (!bridge?.running) return;
+  sender = new BrowserWindow({
+    title: 'ReVuzzJS Sound Sender', width: 460, height: 380, backgroundColor: '#0b0d12', autoHideMenuBar: true,
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
+  });
+  sender.setMenuBarVisibility(false);
+  lockDown(sender.webContents, isSendPage);
+  sender.on('closed', () => { sender = null; if (!quitting) push(); });
+  sender.loadURL(bridge.sendUrl);
+  push();
+}
+// "This computer's sound" on the sender page: answered here with the whole system's output
+// (Windows loopback), with no picker. Only that page gets it; the screen that has to come with it
+// is dropped by the page at once.
+function allowSystemSound() {
+  session.defaultSession.setDisplayMediaRequestHandler((request, callback) => {
+    if (!isSendPage(request.frame?.url ?? '')) { callback(null); return; }
+    desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } })
+      .then((sources) => callback(process.platform === 'win32' ? { video: sources[0], audio: 'loopback' } : { video: sources[0] }))
+      .catch(() => callback(null));
+  });
 }
 
 // ---- project files ----------------------------------------------------------------------------
@@ -549,6 +579,7 @@ const handlers = {
     push();
   },
   'output-open': () => openOutput(),
+  'sender-open': () => openSender(),
   'output-close': () => output?.close(),
   'output-fullscreen': (on) => {
     config = cleanConfig({ ...config, output: { ...config.output, fullscreen: !!on } });
@@ -587,6 +618,7 @@ else {
     openFromArgs(argv, cwd);
   });
   app.whenReady().then(async () => {
+    allowSystemSound();
     openControl();
     showProject();
     for (const ev of ['display-added', 'display-removed']) screen.on(ev, push);
