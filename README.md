@@ -85,9 +85,8 @@ place on that clock as it arrives, and the viewer applies each datagram when its
 reaches that time (`public/sync.js` has the format). Changes of scene, routing and project are not
 delayed yet, so they reach a viewer about a second before the sound they were made to.
 
-Not done yet: this works on one computer and across a network. Over the internet it needs the
-bridge's page port published through a server (with https, since browsers want that for anything
-but localhost); the sender's door stays closed to anything that arrives through a proxy. Layers
+Over the internet: [deploy/watch](deploy/watch/README.md) puts `/watch` behind https on a server
+you run, through an SSH tunnel from this computer. Layers
 that simulate (flock, fluid) run on their own in each browser, so two viewers see similar motion,
 not the same.
 
@@ -453,3 +452,4 @@ the top are dimmed when no `/rebuzz/song` data is arriving.
 - `tools/fake-rebuzz.js`: test sender.
 - `npm test`: decoder, routing, preset, ReVuzz loader and ReVuzz mapping tests.
 - `deploy/mediamtx/`: config and setup script for streaming to remote viewers through MediaMTX.
+- `deploy/watch/`: config and setup script for `/watch` viewers over the internet.

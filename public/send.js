@@ -101,7 +101,7 @@ async function start() {
   r.source.node.connect(analyser);
   r.source.node.connect(dest);
 
-  const est = new BaseEstimator();
+  let est = new BaseEstimator(2000), settled = false;
   let samples = 0, lastBase = 0;
   r.encoder = new AudioEncoder({
     output: (chunk) => {
@@ -132,6 +132,9 @@ async function start() {
       block.copyTo(data.subarray(n), { planeIndex: Math.min(1, ch - 1), format: 'f32-planar' });
       block.close();
       samples += n;
+      // A capture starts with a burst of blocks that says nothing about the clock: start the
+      // estimate again once it has settled.
+      if (!settled && samples > RATE * 1.5) { settled = true; est = new BaseEstimator(2000); }
       est.add(wall(), samples / RATE);                       // this block ended about now
       if (!told) { told = true; tell({ audio: { codec: 'opus', rate: RATE, channels: 2, kbps: KBPS } }); lastBase = wall(); }
       else if (wall() - lastBase > 500) { tell(); lastBase = wall(); }
