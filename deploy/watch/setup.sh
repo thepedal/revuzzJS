@@ -9,9 +9,11 @@
 #             Default: watch.colonycollapse.net
 #   email     optional; Let's Encrypt sends certificate expiry warnings there.
 #
-# It installs nginx and certbot if they are missing, gets a certificate, and adds one nginx
-# site. It does not touch other sites (the MediaMTX one from ../mediamtx keeps working), and
-# opens no ports beyond 80 and 443. Safe to run again.
+# It installs nginx, certbot and Node.js if they are missing, gets a certificate, adds one nginx
+# site, and installs the relay (relay.mjs) as the revuzz-relay service, which hands the stream on
+# to every viewer so the PC sends it once. It does not touch other sites (the MediaMTX one from
+# ../mediamtx keeps working), and opens no ports beyond 80 and 443. Safe to run again: that is
+# also how a newer version of this folder is installed.
 
 set -euo pipefail
 
@@ -25,9 +27,26 @@ TEMPLATE_HOST="watch.colonycollapse.net"
 echo "==> packages"
 apt-get update -q
 apt-get install -y -q nginx certbot
+# The relay needs Node.js 18 or newer and its WebSocket library; Debian 12 has both.
+command -v node >/dev/null 2>&1 || apt-get install -y -q nodejs
+apt-get install -y -q node-ws
+NODE="$(command -v node)"
+if ! "$NODE" -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 18 ? 0 : 1)'; then
+  echo "Node.js here is $("$NODE" -v); the relay needs 18 or newer (Debian 12 or later has it)." >&2
+  exit 1
+fi
+
+echo "==> relay"
+install -d /opt/revuzz-relay/node_modules
+install -m 0644 "$HERE/relay.mjs" /opt/revuzz-relay/relay.mjs
+ln -sfn /usr/share/nodejs/ws /opt/revuzz-relay/node_modules/ws
+sed "s|/usr/bin/node|${NODE}|" "$HERE/revuzz-relay.service" > /etc/systemd/system/revuzz-relay.service
+systemctl daemon-reload
+systemctl enable revuzz-relay
+systemctl restart revuzz-relay
 
 echo "==> offline page"
-install -d /var/www/revuzz-watch /var/www/certbot
+install -d /var/www/revuzz-watch /var/www/certbot /var/cache/nginx/revuzz-watch
 install -m 0644 "$HERE/www/offline.html" /var/www/revuzz-watch/offline.html
 
 # nginx won't start with a site whose certificate doesn't exist yet, so on the first run serve
@@ -54,6 +73,13 @@ fi
 sed "s|${TEMPLATE_HOST}|${HOST}|g" "$HERE/nginx/${TEMPLATE_HOST}.conf" > "$SITE"
 nginx -t
 systemctl reload nginx
+
+sleep 1
+if systemctl is-active --quiet revuzz-relay; then
+  echo "relay: running"
+else
+  echo "relay: NOT running. See: journalctl -u revuzz-relay -n 30" >&2
+fi
 
 if command -v ufw >/dev/null 2>&1; then
   ufw allow 80/tcp

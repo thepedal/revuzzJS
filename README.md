@@ -86,7 +86,8 @@ reaches that time (`public/sync.js` has the format). Changes of scene, routing a
 delayed yet, so they reach a viewer about a second before the sound they were made to.
 
 Over the internet: [deploy/watch](deploy/watch/README.md) puts `/watch` behind https on a server
-you run, through an SSH tunnel from this computer. Layers
+you run, through an SSH tunnel from this computer; the server hands the one stream on to every
+viewer, so the size of the audience does not touch this computer's upload. Layers
 that simulate (flock, fluid) run on their own in each browser, so two viewers see similar motion,
 not the same.
 
@@ -452,4 +453,4 @@ the top are dimmed when no `/rebuzz/song` data is arriving.
 - `tools/fake-rebuzz.js`: test sender.
 - `npm test`: decoder, routing, preset, ReVuzz loader and ReVuzz mapping tests.
 - `deploy/mediamtx/`: config and setup script for streaming to remote viewers through MediaMTX.
-- `deploy/watch/`: config and setup script for `/watch` viewers over the internet.
+- `deploy/watch/`: config, setup script and relay (`relay.mjs`) for `/watch` viewers over the internet.
