@@ -126,6 +126,14 @@ in `package.json` publishes them as a new release.
   That replaces whatever project that browser had imported on this address. Add `?follow=0` to the
   address for a page of its own, as under `npm start`. A project dropped on the control window
   rather than opened with File > Open is followed too, without its images.
+- **Server link**: for viewers over the internet through a server you run
+  ([deploy/watch](deploy/watch/README.md)). Paste the block the server's `wireguard.sh` printed and
+  press **Install**: Windows asks once for administrator rights, and the app adds the WireGuard
+  tunnel and the one firewall rule that lets the server, and nothing else, reach the page port. It
+  needs [WireGuard for Windows](https://www.wireguard.com/install/) installed, and nothing done in
+  WireGuard's own window. The link then stays on by itself, across restarts; the pane shows whether
+  it is up and how many are watching through the server. **Remove** takes both away again. A link
+  made by hand shows here too.
 - **Output window**: only the picture, titled `ReVuzzJS Output` for an OBS Window Capture. Pick the
   monitor, the window size, fullscreen (`F11`, `Esc` leaves), and how much detail a ReVuzz project is
   drawn with. It follows the scene, routing, presets and project chosen in the control window, and

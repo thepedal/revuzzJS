@@ -84,38 +84,39 @@ either order.
 
 ## Once: the PC
 
-1. Install [WireGuard for Windows](https://www.wireguard.com/install/).
-2. Open it, click the arrow beside **Add Tunnel** and choose **Add empty tunnel…**. Name it
-   `revuzz`, delete what is in the box, and paste the block `wireguard.sh` printed between its two
-   dashed lines. **Save**, then **Activate**. The status turns to Active, and it stays on from then,
-   across restarts, with nothing to start by hand. It carries only traffic between the PC and the
-   server's private address: your other traffic does not go through it.
-3. Open PowerShell as administrator (right-click Start, **Terminal (Admin)**) and paste the line
-   `wireguard.sh` printed:
+1. Install [WireGuard for Windows](https://www.wireguard.com/install/). There is nothing to do in
+   its window.
+2. In the ReVuzzJS app (0.4.0 or newer), under **Server link**, press **Set up…**, paste the block
+   `wireguard.sh` printed between its two dashed lines, and press **Install**. Windows asks once
+   for administrator rights. The app adds the tunnel to WireGuard and one firewall rule that lets
+   the server, and only the server, reach the app's page port.
 
-   ```
-   New-NetFirewallRule -DisplayName "ReVuzzJS viewers (WireGuard)" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8080 -RemoteAddress 10.77.0.1
-   ```
-
-   That lets the server, and only the server, reach the app's page port.
-4. Check, on the server, with the ReVuzzJS app open on the PC:
+   The pane now says **on · 10.77.0.2**, and the link stays on from then, across restarts, with
+   nothing to start by hand. It carries only traffic between the PC and the server's private
+   address: your other traffic does not go through it.
+3. Check, on the server, with the ReVuzzJS app open on the PC:
 
    ```bash
    sudo wg show revuzz                                                       # latest handshake: a few seconds ago
    curl -s -o /dev/null -w '%{http_code}\n' http://10.77.0.2:8080/watch      # 200
    ```
 
+The same by hand, without the app's help: in WireGuard's window click the arrow beside **Add
+Tunnel**, choose **Add empty tunnel…**, name it `revuzz`, replace what is in the box with the
+block, **Save** and **Activate**; then, in PowerShell opened as administrator, paste the
+`New-NetFirewallRule` line `wireguard.sh` printed. The app's pane shows a link made this way too.
+
 If `wg show` has no "latest handshake" line, the PC is not getting through to the server: check the
 tunnel is Active on the PC and that UDP 51820 is allowed in at the server. If the handshake is there
 but `curl` hangs, run `curl.exe -s -o NUL -w "%{http_code}\n" http://10.77.0.2:8080/watch` on the PC:
 if that prints 200, the server's own firewall is dropping the PC's answers (with Shorewall, see
-"A server with Shorewall" above). Otherwise it is Windows Firewall on the PC: check step 3, and in **Windows Defender Firewall
+"A server with Shorewall" above). Otherwise it is Windows Firewall on the PC: check the firewall rule from step 2, and in **Windows Defender Firewall
 with Advanced Security > Inbound Rules** look for a rule named ReVuzzJS (or Electron) with a red
 "block" sign, which Windows adds if its "allow this app?" question was once cancelled, and delete it.
 If `curl` says "connection refused", the link is fine and the app is closed.
 
-To make the key pair on the PC instead, so that its private key never leaves it: do step 2 first
-without pasting anything, copy the **Public key** shown above the box, run
+To make the key pair on the PC instead, so that its private key never leaves it (by hand only;
+the app takes the whole block): add the empty tunnel first without pasting anything, copy the **Public key** shown above the box, run
 `sudo ./wireguard.sh <that key>` on the server, and paste everything from its block except the
 `PrivateKey` line, which you leave as WireGuard wrote it.
 
@@ -165,8 +166,10 @@ not closed cleanly can keep holding port 8090 on the server and block the next o
 - A change of project, shader or image reaches viewers at once (its address changes). A video
   replaced on the PC under the same file name can take up to ten minutes to reach viewers, as the
   server keeps videos that long; so can a new app version's three.js.
-- If the page port in the app is not 8080, run `sudo PC_PORT=<port> ./wireguard.sh` on the server
-  and use the PowerShell line it prints (or change the `8080` in the ssh command).
+- If the page port in the app is not 8080, run `sudo PC_PORT=<port> ./wireguard.sh` on the server,
+  and on the PC press **Set up again…** in the app's Server link pane (it says so when the port
+  has moved) or use the PowerShell line the script prints. With an SSH tunnel, change the `8080`
+  in the ssh command.
 - The link uses the private addresses 10.77.0.1 (server) and 10.77.0.2 (PC) and UDP port 51820. If
   either clashes with something of yours: `sudo WG_NET=10.99.0 WG_PORT=51900 ./wireguard.sh`.
 
