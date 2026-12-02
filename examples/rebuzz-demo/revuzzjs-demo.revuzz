@@ -1,0 +1,447 @@
+{
+  "Version": 1,
+  "Osc": {
+    "Port": 9000
+  },
+  "Layers": [
+    {
+      "Name": "tunnel",
+      "Shader": "tunnel.frag",
+      "Kind": "Generator",
+      "Blend": "Normal",
+      "ParamBases": {
+        "uScale": 6.0,
+        "uSpeed": 0.8
+      },
+      "ColorBases": {
+        "uColor": [
+          0.2,
+          0.45,
+          1.0
+        ]
+      }
+    },
+    {
+      "Name": "rings",
+      "Shader": "rings.frag",
+      "Kind": "Generator",
+      "Blend": "Add",
+      "Opacity": 0.6,
+      "ParamBases": {
+        "uCount": 6.0,
+        "uSpeed": 1.2,
+        "uThickness": 0.1
+      },
+      "ColorBases": {
+        "uColor": [
+          1.0,
+          0.35,
+          0.1
+        ]
+      }
+    },
+    {
+      "Name": "spiral",
+      "Shader": "spiral.frag",
+      "Kind": "Generator",
+      "Blend": "Add",
+      "Opacity": 0.7,
+      "ParamBases": {
+        "uArms": 5.0,
+        "uSpeed": 1.5,
+        "uTwist": 10.0
+      },
+      "ColorBases": {
+        "uColor": [
+          0.9,
+          0.3,
+          1.0
+        ]
+      }
+    },
+    {
+      "Name": "hex",
+      "Shader": "hexgrid.frag",
+      "Kind": "Generator",
+      "Blend": "Add",
+      "Opacity": 0.5,
+      "ParamBases": {
+        "uScale": 8.0
+      },
+      "ColorBases": {
+        "uColorA": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "uColorB": [
+          0.2,
+          0.9,
+          0.8
+        ]
+      }
+    },
+    {
+      "Name": "disc",
+      "Shader": "disc.frag",
+      "Kind": "Generator",
+      "Blend": "Add",
+      "ParamBases": {
+        "uLevel": 0.0
+      },
+      "ColorBases": {
+        "uTint": [
+          1.0,
+          0.8,
+          0.55
+        ]
+      }
+    },
+    {
+      "Name": "trails",
+      "Shader": "zoomtrails.frag",
+      "Kind": "Generator",
+      "Blend": "Add",
+      "Feedback": true,
+      "ParamBases": {
+        "uLevel": 0.8,
+        "uDecay": 0.95,
+        "uZoom": 0.985,
+        "uRotate": 0.01
+      },
+      "ColorBases": {
+        "uColor": [
+          0.6,
+          0.9,
+          1.0
+        ]
+      }
+    },
+    {
+      "Name": "swirl",
+      "Shader": "swirl.frag",
+      "Kind": "Effect",
+      "Blend": "Normal",
+      "ParamBases": {
+        "uAngle": 0.0,
+        "uRadius": 0.6
+      }
+    },
+    {
+      "Name": "mirror",
+      "Shader": "mirror.frag",
+      "Kind": "Effect",
+      "Blend": "Normal",
+      "ParamBases": {
+        "uSegments": 8.0
+      }
+    },
+    {
+      "Name": "rgb",
+      "Shader": "rgbshift.frag",
+      "Kind": "Effect",
+      "Blend": "Normal",
+      "ParamBases": {
+        "uAmount": 0.5
+      }
+    },
+    {
+      "Name": "bloom",
+      "Shader": "bloom.frag",
+      "Kind": "Effect",
+      "Blend": "Add",
+      "ParamBases": {
+        "uBloom": 0.3,
+        "uThreshold": 0.8,
+        "uRadius": 1.2
+      }
+    },
+    {
+      "Name": "vignette",
+      "Shader": "vignette.frag",
+      "Kind": "Effect",
+      "Blend": "Normal",
+      "ParamBases": {
+        "uAmount": 0.7
+      }
+    },
+    {
+      "Name": "tone",
+      "Shader": "tonemap_agx.frag",
+      "Kind": "Effect",
+      "Blend": "Normal",
+      "ParamBases": {
+        "uExposure": 1.4,
+        "uLook": 2.0
+      }
+    }
+  ],
+  "Mappings": [
+    {
+      "TargetLayer": "tunnel",
+      "TargetParam": "uColor@h",
+      "Bus": "filter",
+      "Transform": {
+        "Gain": 0.75,
+        "Offset": 0.55,
+        "ClampMin": 0,
+        "ClampMax": 2,
+        "AttackSeconds": 0.1,
+        "ReleaseSeconds": 0.1
+      }
+    },
+    {
+      "TargetLayer": "swirl",
+      "TargetParam": "uAngle",
+      "Bus": "filter",
+      "Transform": {
+        "Gain": 8,
+        "Offset": -4,
+        "ClampMin": -6,
+        "ClampMax": 6,
+        "AttackSeconds": 0.2,
+        "ReleaseSeconds": 0.2
+      }
+    },
+    {
+      "TargetLayer": "tunnel",
+      "TargetParam": "uScale",
+      "Source": "/rebuzz/param/3o3/res",
+      "Transform": {
+        "Gain": 14,
+        "Offset": -6,
+        "ClampMin": 1,
+        "ClampMax": 20,
+        "AttackSeconds": 1.0,
+        "ReleaseSeconds": 1.0
+      }
+    },
+    {
+      "TargetLayer": "rings",
+      "TargetParam": "uCount",
+      "Source": "/rebuzz/param/3o3/env_mod",
+      "Transform": {
+        "Gain": 14,
+        "Offset": -2,
+        "ClampMin": 1,
+        "ClampMax": 50,
+        "AttackSeconds": 1.0,
+        "ReleaseSeconds": 1.0
+      }
+    },
+    {
+      "TargetLayer": "tunnel",
+      "TargetParam": "uColor@v",
+      "Source": "/rebuzz/tap/bass/rms",
+      "Transform": {
+        "Gain": 3.0,
+        "Offset": 0.45,
+        "ClampMin": 0,
+        "ClampMax": 1,
+        "AttackSeconds": 0.01,
+        "ReleaseSeconds": 0.12
+      }
+    },
+    {
+      "TargetLayer": "disc",
+      "TargetParam": "uLevel",
+      "Source": "/rebuzz/tap/kick/onset",
+      "Transform": {
+        "Gain": 0.9,
+        "ClampMin": 0,
+        "ClampMax": 1,
+        "ReleaseSeconds": 0.18
+      }
+    },
+    {
+      "TargetLayer": "rings",
+      "TargetParam": "uThickness",
+      "Source": "/rebuzz/tap/kick/onset",
+      "Transform": {
+        "Gain": 0.8,
+        "Offset": 0.08,
+        "ClampMin": 0.05,
+        "ClampMax": 1,
+        "ReleaseSeconds": 0.25
+      }
+    },
+    {
+      "TargetLayer": "rings",
+      "TargetParam": "uColor@v",
+      "Source": "/rebuzz/tap/kick/rms",
+      "Transform": {
+        "Gain": 5.0,
+        "Offset": 0.0,
+        "ClampMin": 0,
+        "ClampMax": 1,
+        "AttackSeconds": 0.02,
+        "ReleaseSeconds": 0.6
+      }
+    },
+    {
+      "TargetLayer": "trails",
+      "TargetParam": "uZoom",
+      "Source": "/rebuzz/tap/kick/onset",
+      "Transform": {
+        "Gain": -0.05,
+        "Offset": 0.99,
+        "ClampMin": 0.9,
+        "ClampMax": 1.1,
+        "ReleaseSeconds": 0.15
+      }
+    },
+    {
+      "TargetLayer": "hex",
+      "TargetParam": "uColorB@v",
+      "Source": "/rebuzz/tap/hats/onset",
+      "Transform": {
+        "Gain": 1.0,
+        "ClampMin": 0,
+        "ClampMax": 1,
+        "ReleaseSeconds": 0.08
+      }
+    },
+    {
+      "TargetLayer": "rgb",
+      "TargetParam": "uAmount",
+      "Source": "/rebuzz/tap/hats/onset",
+      "Transform": {
+        "Gain": 10,
+        "Offset": 0.5,
+        "ClampMin": 0,
+        "ClampMax": 20,
+        "ReleaseSeconds": 0.06
+      }
+    },
+    {
+      "TargetLayer": "spiral",
+      "TargetParam": "uColor@v",
+      "Source": "/rebuzz/tap/lead/rms",
+      "Transform": {
+        "Gain": 6.0,
+        "ClampMin": 0,
+        "ClampMax": 1,
+        "AttackSeconds": 0.05,
+        "ReleaseSeconds": 0.3
+      }
+    },
+    {
+      "TargetLayer": "mirror",
+      "TargetParam": "@enabled",
+      "Source": "/rebuzz/tap/lead/rms",
+      "Transform": {
+        "Gain": 6.0,
+        "ClampMin": 0,
+        "ClampMax": 1,
+        "ReleaseSeconds": 0.6,
+        "Gate": true,
+        "GateOn": 0.3,
+        "GateOff": 0.08
+      }
+    },
+    {
+      "TargetLayer": "mirror",
+      "TargetParam": "uSegments",
+      "Source": "/rebuzz/song/bar",
+      "MathOps": [
+        {
+          "Kind": "Steps",
+          "Amount": 4
+        }
+      ],
+      "Transform": {
+        "Gain": 6,
+        "Offset": 6,
+        "ClampMin": 2,
+        "ClampMax": 24
+      }
+    },
+    {
+      "TargetLayer": "trails",
+      "TargetParam": "uColor@h",
+      "Source": "/rebuzz/song/bar",
+      "Transform": {
+        "Gain": 1.0,
+        "ClampMin": 0,
+        "ClampMax": 1
+      }
+    },
+    {
+      "TargetLayer": "trails",
+      "TargetParam": "uLevel",
+      "Source": "/rebuzz/tap/mix/rms",
+      "Transform": {
+        "Gain": 3.5,
+        "ClampMin": 0,
+        "ClampMax": 1,
+        "ReleaseSeconds": 0.08
+      }
+    },
+    {
+      "TargetLayer": "bloom",
+      "TargetParam": "uBloom",
+      "Source": "/rebuzz/tap/mix/band1",
+      "Transform": {
+        "Gain": 4.0,
+        "Offset": 0.2,
+        "ClampMin": 0,
+        "ClampMax": 2,
+        "ReleaseSeconds": 0.2
+      }
+    },
+    {
+      "TargetLayer": "tone",
+      "TargetParam": "uExposure",
+      "Source": "/rebuzz/tap/mix/rms",
+      "Transform": {
+        "Gain": 1.5,
+        "Offset": 1.1,
+        "ClampMin": 0.6,
+        "ClampMax": 2,
+        "AttackSeconds": 0.3,
+        "ReleaseSeconds": 0.6
+      }
+    },
+    {
+      "TargetLayer": "trails",
+      "TargetParam": "uRotate",
+      "Source": "lfo/sine",
+      "Transform": {
+        "Gain": 0.04,
+        "Offset": -0.02,
+        "ClampMin": -0.05,
+        "ClampMax": 0.05
+      }
+    },
+    {
+      "TargetLayer": "spiral",
+      "TargetParam": "uTwist",
+      "Source": "lfo/sine",
+      "Phase": 0.25,
+      "Transform": {
+        "Gain": 50,
+        "Offset": -25,
+        "ClampMin": -40,
+        "ClampMax": 40
+      }
+    },
+    {
+      "TargetLayer": "hex",
+      "TargetParam": "uScale",
+      "Source": "lfo/triangle",
+      "Transform": {
+        "Gain": 6,
+        "Offset": 5,
+        "ClampMin": 1,
+        "ClampMax": 30
+      }
+    }
+  ],
+  "Automation": [],
+  "Mixers": [
+    {
+      "Name": "filter",
+      "Source": "/rebuzz/param/3o3/cutoff"
+    }
+  ]
+}

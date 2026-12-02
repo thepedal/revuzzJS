@@ -286,6 +286,11 @@ The demo stacks plasma, a disc, zoom trails, an RGB split, a vignette and the Ag
 | trails `uRotate` | `lfo/sine`, swinging both ways |
 | plasma `uSpeed`, plasma `uColorB` hue | a mixer on `lfo/triangle`; the hue send is half a cycle out of phase |
 
+For a project driven by more than a level, [examples/rebuzz-demo](examples/rebuzz-demo/README.md) has a ReBuzz song
+built from machines that ship with ReBuzz, with a tap on each instrument, and a project whose mappings
+listen to it: kick, bass, hats and lead each move something different, and the bass filter's cutoff turns
+the colours.
+
 ## ReVuzz projects
 
 ReVuzzJS can run ReVuzz shaders and read its `.revuzz` scene files.
