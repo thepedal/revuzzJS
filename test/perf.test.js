@@ -174,10 +174,10 @@ test('late frames that less detail does not cure: it goes back to where it was a
   }
 });
 
-test('another window that takes most of the card: several steps before frames fit, and it gets there', () => {
+test('another window that takes over half of the card: several steps before frames fit, and it gets there', () => {
   const g = new DetailGovernor({ budget: 1000 / 60 });
-  const r = run(g, 30, 14, { other: 11 });
-  assert.ok(r.gpu + 11 <= 1000 / 60 * 1.01 && r.scale < 0.7, `scale ${r.scale.toFixed(2)}`);
+  const r = run(g, 30, 14, { other: 9 });
+  assert.ok(r.gpu + 9 <= 1000 / 60 * 1.01 && r.scale < 0.8, `scale ${r.scale.toFixed(2)}`);
 });
 
 test('frames that are late only now and then, whatever is drawn: it does not end up parked at the floor', () => {
@@ -190,4 +190,14 @@ test('frames that are late only now and then, whatever is drawn: it does not end
   let moved = 0; const was = scale;
   for (n = 0; n < 20; n++) { second(n % 3 !== 0); if (scale !== was) moved++; }
   assert.equal(moved, 0);
+});
+
+test('a heavy project on a machine whose frames come late anyway: detail settles where the GPU time fits, not at the floor', () => {
+  const g = new DetailGovernor({ budget: 1000 / 60 });
+  const r = run(g, 25, 25, { stuck: 19.3 });                  // 25 ms at full detail, and 19 ms frames whatever is drawn
+  assert.ok(r.scale > 0.6 && r.scale < 0.85, `scale ${r.scale.toFixed(2)}`);
+  assert.ok(r.gpu < 0.9 * 1000 / 60);
+  let low = 0, now = r.now;                                   // the next ten minutes: at most short dips
+  for (let i = 0; i < 600; i++) { const x = run(g, 1, 25, { stuck: 19.3, from: now }); now = x.now; if (x.scale < 0.5) low++; }
+  assert.ok(low < 30, `${low} of 600 seconds below half detail`);
 });

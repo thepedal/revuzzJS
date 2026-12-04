@@ -158,17 +158,23 @@ export class DetailGovernor {
     const late = frame > 1.12 * this.budget, probed = this.probedFrom;
     this.probedFrom = null;
     const load = gpu === undefined ? undefined : gpu / this.budget;
+    // Late frames that less detail will not cure (the display, the window manager, another program).
+    // With GPU times: late while the picture takes under 40% of a frame. Without: under a third of
+    // the pixels, or at the floor, and frames as late as when the way down began (with vsync a frame
+    // is late or it isn't, so a little less detail may show nothing).
+    const acts = late && now >= this.deafUntil;
+    const noCure = acts && (load !== undefined ? load < 0.4
+      : !!this.lateFrom && (this.scale <= 0.55 * this.lateFrom.scale || this.scale === this.min) && frame > 0.9 * this.lateFrom.frame);
     if (load > 0.9) next = this.scale * Math.max(0.7, Math.sqrt(0.8 / load));
-    else if (late && now < this.deafUntil) { /* not the detail's doing: see below */ }
-    else if (late && this.lateFrom && (this.scale <= 0.55 * this.lateFrom.scale || this.scale === this.min) && frame > 0.9 * this.lateFrom.frame) {
-      // Under a third of the pixels and frames are as late as before (with vsync a frame is late or it
-      // isn't, so a little less detail may show nothing), or at the floor and still late: the picture's size isn't what holds them
-      // up (the display, the window manager, another program). Back to where it was, and lateness
-      // is left alone for a while, longer each time.
-      next = this.lateFrom.scale; this.lateFrom = null;
+    else if (noCure) {
+      // Lateness is left alone for a while, longer each time. The detail goes back: to what the GPU
+      // times allow (the rule below takes it from here), or without them to where it was.
       this.deafUntil = now + this.lateOff; this.lateOff = Math.min(600000, this.lateOff * 2);
       this.nextProbe = null; this.probedFrom = null;
-    } else if (late) {
+      if (load === undefined) next = this.lateFrom.scale;
+      else if (this.scale < 1) next = this.scale * Math.min(1.2, Math.sqrt(0.75 / load));
+      this.lateFrom = null;
+    } else if (acts) {
       if (!this.lateFrom || this.scale > this.lateFrom.scale) this.lateFrom = { scale: this.scale, frame };
       // Late with no GPU time to go by, or with a GPU time that fits: the card is busy with something
       // this page can't see (another window's picture). Late right after a step up: that step was
@@ -176,7 +182,7 @@ export class DetailGovernor {
       if (probed !== null) { next = probed; this.probeWait = Math.min(60000, this.probeWait * 2); }
       else next = this.scale * 0.85;
       this.nextProbe = now + this.probeWait;
-    } else if (this.scale < 1 && (load === undefined || load < (this.nextProbe === null ? 0.55 : 0.8))) {
+    } else if (this.scale < 1 && (load === undefined ? !late : load < (this.nextProbe === null ? 0.55 : 0.8))) {
       // Back up: straight to what the GPU time says fits, unless lateness is what brought it down.
       if (load !== undefined && this.nextProbe === null) next = this.scale * Math.min(1.2, Math.sqrt(0.75 / load));
       else {
