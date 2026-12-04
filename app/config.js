@@ -8,6 +8,7 @@ export const ANGLES = ['default', 'd3d11', 'gl', 'vulkan'];
 export const DEFAULT_CONFIG = {
   oscHost: '0.0.0.0', oscPort: 9000, httpPort: 8080,
   autostart: true,
+  guide: true,          // show "Getting started" in the control window
   angle: 'default',
   output: { display: 0, size: '1280x720', fullscreen: false, onTop: false, res: '', autoOpen: false },
   project: '',          // the .revuzz file that is open, if it was opened from disk
@@ -27,6 +28,7 @@ export function cleanConfig(c) {
     oscPort: port(c?.oscPort, d.oscPort),
     httpPort: port(c?.httpPort, d.httpPort),
     autostart: typeof c?.autostart === 'boolean' ? c.autostart : d.autostart,
+    guide: typeof c?.guide === 'boolean' ? c.guide : d.guide,
     angle: pick(c?.angle, ANGLES, d.angle),
     output: {
       display: Number.isFinite(Number(o.display)) ? Number(o.display) : d.output.display,
