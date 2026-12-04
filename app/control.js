@@ -59,7 +59,7 @@ function render() {
   $('angle').value = c.angle;
   $('freePresent').checked = c.freePresent;
   $('angleNote').hidden = c.angle === st.angleNow && c.freePresent === st.freePresentNow;
-  $('version').textContent = `ReVuzzJS ${st.version}`;
+  $('version').textContent = `ReVuzzJS ${st.version}${st.freePresentNow ? ' · not waiting for the display' : ''}`;
 
   // While the bridge runs the main process lays the page over <main>; the start card is underneath.
   $('stopped').hidden = on;
