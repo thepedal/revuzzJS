@@ -11,6 +11,7 @@
 </head>
 <body>
 <canvas id="gl"></canvas>
+<pre id="perfHud" hidden></pre>
 
 <aside id="panel">
   <section class="pane" id="paneScene">
@@ -22,6 +23,7 @@
     <span id="status" class="bad">connecting…</span>
   </header>
   <div id="song">no transport data</div>
+  <div id="perf" title="How fast frames are drawn, how many were missed, and how long the graphics card spends on one (I)" hidden></div>
   <div id="sceneInfo" hidden>
     <span id="sceneInfoText"></span>
     <button id="sceneInfoWhy" title="Show the layers that were left out">why?</button>
@@ -77,7 +79,7 @@
   </section>
   <footer>
     <kbd>N</kbd> scene · <kbd>P</kbd> preset · <kbd>1</kbd>–<kbd id="targetKeys">6</kbd> target · <kbd>[</kbd><kbd>]</kbd> source · <kbd>+</kbd><kbd>-</kbd> gain ·
-    <kbd>0</kbd> clear · <kbd>H</kbd> hide · <kbd>F</kbd> fullscreen
+    <kbd>0</kbd> clear · <kbd>H</kbd> hide · <kbd>F</kbd> fullscreen · <kbd>I</kbd> frame times
   </footer>
 </aside>
 

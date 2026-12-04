@@ -11,6 +11,7 @@ import * as particles from './scenes/particles.js';
 import * as revuzz from './scenes/revuzz.js';
 import { classifyImport, readImport, writeImport, addShaders, mediaNames, MEDIA_EXT, fontNames, FONT_EXT, AUTO_FONT } from './revuzz/project.js';
 import { putMedia, clearMedia } from './revuzz/media.js';
+import { FrameStats, createGpuTimer, frameText, msText } from './perf.js';
 
 // ---- modes --------------------------------------------------------------------------------
 // ?ui=dock    the desktop app's control window: the panel becomes docked panes around a preview.
@@ -562,7 +563,8 @@ addEventListener('keydown', (e) => {
   else if (k === '0') { router.setSource(t, null); persist(); buildRoutes(); }
   else if (k === 's' || k === 'S') { router.smooth = !router.smooth; $smooth.checked = router.smooth; persist(); }
   else if (k === 'l' || k === 'L') { const d = document.getElementById('sourcesBox'); d.open = !d.open; }
-  else if ((k === 'h' || k === 'H') && !DOCK) { $panel.classList.toggle('hidden'); if (panelStale) buildRoutes(); }
+  else if ((k === 'h' || k === 'H') && !DOCK) { $panel.classList.toggle('hidden'); if (panelStale) buildRoutes(); showPerf(); }
+  else if ((k === 'i' || k === 'I') && !DOCK) setPerf(!perfOn);
   else if ((k === 'f' || k === 'F') && !DOCK) {
     if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen();
   } else return;
@@ -689,6 +691,75 @@ function onLive(text) {
 }
 if (LIVE?.error) console.warn('[live] could not take in the app\'s project:', LIVE.error);
 
+// ---- the readout (perf.js) ------------------------------------------------------------------
+// How fast frames come, how many were missed, and the graphics card's time for a frame: for each
+// layer of a ReVuzz project (in the list of layers behind "why?"), in one piece for the other
+// scenes. I shows it and hides it; the desktop app's control window always shows it, for its own
+// preview and for the output window, which tells it once a second how it is doing.
+const PERF_STORE = 'revuzzjs.perf';
+const OUTPUT = QUERY.get('follow') === '1';                   // the desktop app's output window
+const $perf = document.getElementById('perf'), $perfHud = document.getElementById('perfHud');
+const frames = new FrameStats();
+let perfOn = DOCK || (!FOLLOW && localStorage.getItem(PERF_STORE) === '1');
+let gpuTimer;                                                 // made when first needed; null: this browser has none
+let wantedAt = -Infinity, outReport = null;
+const perfChannel = (DOCK || OUTPUT) && typeof BroadcastChannel === 'function' ? new BroadcastChannel('revuzzjs.perf') : null;
+if (perfChannel) perfChannel.onmessage = (e) => {
+  const m = e.data;
+  if (OUTPUT && m?.want) wantedAt = performance.now();        // the control window is looking
+  else if (DOCK && m?.report) outReport = { ...m.report, at: performance.now() };
+};
+const timing = () => perfOn || performance.now() - wantedAt < 5000;
+function setPerf(on) {
+  perfOn = on;
+  if (!FOLLOW) localStorage.setItem(PERF_STORE, on ? '1' : '0');   // the output window's is for now only: OBS is looking at it
+  frames.reset();
+  showPerf();
+}
+// What this page measured: { frame, gpu, width, height, layers: [{ name, ms }] }.
+function perfReport() {
+  const t = cur.mod.info?.timings?.() ?? null;
+  const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+  return { frame: frames.read(), scene: cur.id,
+    gpu: t ? t.total : gpuTimer?.ms('frame'), width: t?.width ?? size.x, height: t?.height ?? size.y,
+    layers: t ? t.layers.map((l) => ({ name: l.name, ms: l.ms })) : null };
+}
+const gpuText = (r) => (r.gpu === undefined ? '' : ` · GPU ${msText(r.gpu)}`) + ` at ${r.width}×${r.height}`;
+const lineOf = (r) => frameText(r.frame) + (r.frame.fps ? gpuText(r) : '');
+// Slow: frames are being missed, or the graphics card needs most of a frame's time.
+const isSlow = (r) => r.frame.dropped > 2 || (r.gpu !== undefined && r.frame.refresh > 0 && r.gpu > 0.8 * r.frame.refresh);
+function showPerf() {
+  const hud = perfOn && !DOCK && document.getElementById('panel').classList.contains('hidden');
+  $perf.hidden = !perfOn; $perfHud.hidden = !hud;
+  if (OUTPUT && timing()) perfChannel?.postMessage({ report: perfReport() });
+  if (DOCK) perfChannel?.postMessage({ want: 1 });
+  if (!perfOn) return;
+  const mine = perfReport();
+  const out = DOCK && outReport && performance.now() - outReport.at < 3000 ? outReport : null;
+  const lines = DOCK
+    // Two short lines a window: the control window's column is narrow.
+    ? [['preview', preview ? mine : null, 'off'], ['output ', out, 'window closed']].map(([name, r, none]) => ({ slow: !!r && isSlow(r),
+      text: `${name} ${r ? frameText(r.frame) + (r.frame.fps ? `\n        ${gpuText(r).replace(/^ (· )?/, '')}` : '') : none}` }))
+    : [{ text: lineOf(mine), slow: isSlow(mine) }];
+  // Layer times: the output window's where there is one (it is the picture that counts), else this page's.
+  const from = out?.layers && out.scene === cur.id ? out : mine;
+  if (hud) {
+    const rows = (mine.layers ?? []).filter((l) => l.ms !== undefined).map((l) => ({ text: `${msText(l.ms).padStart(7)}  ${l.name}`, slow: false }));
+    lines.push(...rows);
+  }
+  const fill = ($el) => $el.replaceChildren(...lines.map((l, i) => Object.assign(document.createElement('span'), { textContent: l.text + (i < lines.length - 1 ? '\n' : ''), className: l.slow ? 'slow' : '' })));
+  fill(hud ? $perfHud : $perf);
+  // Beside each layer in the list of layers.
+  const $view = document.getElementById('sceneInfoView'), views = cur.mod.info?.views ?? [];
+  for (let i = 0; i < views.length && i + 1 < $view.options.length; i++) {
+    const ms = from.layers?.[i]?.name && views[i] === `after ${from.layers[i].name}` ? from.layers[i].ms : undefined;
+    const text = views[i] + (ms === undefined ? '' : ` · ${msText(ms)}`);
+    if ($view.options[i + 1].textContent !== text) $view.options[i + 1].textContent = text;
+  }
+}
+setInterval(showPerf, 500);
+addEventListener('visibilitychange', () => frames.reset());   // a hidden page draws nothing: not a slow frame
+
 // ---- frame loop ---------------------------------------------------------------------------
 setScene(SCENES.indexOf(cur));
 resize();
@@ -702,9 +773,15 @@ renderer.setAnimationLoop(() => {
   // Only the visible scene's router steps; the others keep latching values.
   const shown = router.step();
   const ctx = { vals: router.vals, stale: router.stale, haveSong: router.haveSong, time: (now - t0) / 1000, dt };
+  frames.add(now);
   if (preview) {
+    // The readout's GPU timer: a ReVuzz project times each of its layers, the other scenes the whole frame.
+    const gpu = timing() ? (gpuTimer === undefined ? (gpuTimer = createGpuTimer(renderer.getContext())) : gpuTimer) : null;
+    const byLayer = cur.mod.info?.setTimer;
+    if (byLayer) cur.mod.info.setTimer(gpu); else gpu?.begin('frame');
     cur.view.render(shown, ctx, router);
     if (ctx.stale && !cur.marksStale) drawStaleMarker();
+    gpu?.poll();                                              // closes what is open, and takes in earlier frames' times
   }
   if (sourcesGrew) takeInSources();
   if ((panelTick = (panelTick + 1) % 3) === 0 && panelShown()) updatePanel(shown);   // ~20 Hz is plenty for text

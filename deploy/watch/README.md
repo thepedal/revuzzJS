@@ -134,11 +134,14 @@ It still works on a server where `wireguard.sh` has not been run (or after
 `sudo ./wireguard.sh --remove`). In a terminal on the PC, with your own server login:
 
 ```
-ssh -N -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -R 127.0.0.1:8090:localhost:8080 you@watch.colonycollapse.net
+ssh you@watch.colonycollapse.net "pkill -u you -x -f 'sshd: you'" ; ssh -N -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -R 127.0.0.1:8090:localhost:8080 you@watch.colonycollapse.net
 ```
 
-It prints nothing and stays running; Ctrl+C goes off air. Its weakness is that a tunnel that was
-not closed cleanly can keep holding port 8090 on the server and block the next one.
+That is one line, with your login in place of each `you`. The first half ends any tunnel of yours
+still on the server: one left running in another window, or one that was not closed cleanly, keeps
+holding port 8090, and the next then fails with "remote port forwarding failed for listen port
+8090". It leaves your ordinary logged-in sessions alone. The second half is the tunnel: it prints
+nothing and stays running; Ctrl+C goes off air.
 
 ## Good to know
 

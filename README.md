@@ -142,6 +142,15 @@ in `package.json` publishes them as a new release.
   out as panes around a preview. Everything works as in the browser, including dropping a `.revuzz`
   project and its files on the window. For a ReVuzz project the layer list shows the picture after
   any one layer, in the preview only. Untick **preview** to leave the whole GPU to the output window.
+  Under the song line is the readout: frames per second, the time between frames and how many were
+  missed in the last two seconds, for the preview and for the output window, with the graphics
+  card's time for one frame and the size it is drawn at. It turns amber when frames are being
+  missed or the card needs most of a frame's time. For a ReVuzz project each layer in the layer
+  list shows its own share of that time (the output window's while it is open), so the layer to
+  lighten, or the **Project detail** to pick, can be read off. A light's time includes its shadow
+  maps. Press `I` in the output window to see the same list over the picture; it is off again the
+  next time the window opens. The card's times need a browser with GPU timer queries, which the
+  app has; without them the readout shows the frame rate only.
 - **Diagnostics**: the bridge log, the page's console, and the graphics backend (Direct3D 11, OpenGL
   or Vulkan, applied after a restart) for a machine where a heavy project stalls the GPU.
 
@@ -444,6 +453,7 @@ Export them and keep the files next to the songs.
 | `L` | show sources with live values |
 | `H` | hide panel |
 | `F` | fullscreen |
+| `I` | frame times: frames per second, frames missed, and the graphics card's time per frame |
 
 A red line along the bottom means no OSC has arrived for more than a second. The beat ticks across
 the top are dimmed when no `/rebuzz/song` data is arriving.
@@ -455,6 +465,7 @@ the top are dimmed when no `/rebuzz/song` data is arriving.
 - `public/routing.js`: latched values and source-to-target routing, without DOM code.
 - `public/presets.js`: preset capture, recall, validation, file import and export, without DOM code.
 - `public/main.js`: renderer, scene switching, panel and keys.
+- `public/perf.js`: the readout's frame counter and GPU timer, without DOM code.
 - `public/scenes/*.js`: one file per scene, exporting its routing spec (`routes`) and `create(renderer)`.
   To add a scene, copy one, then list it in `SCENES` at the top of `main.js`.
 - `public/revuzz/`: ReVuzz shaders, projects and the layer stack that runs them (see [ReVuzz projects](#revuzz-projects)).
