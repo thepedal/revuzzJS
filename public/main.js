@@ -648,6 +648,7 @@ if (perfChannel) perfChannel.onmessage = (e) => {
 // takes a small share of the graphics card (360p, 15 frames a second). One card draws both
 // pictures, and the output window's is the one that counts.
 const ASIDE = DOCK && QUERY.get('aside') === '1', ASIDE_FPS = 15;
+let outLive = false;                                          // control window: the output window is drawing
 function stepAside(on) {
   if (on === aside) return;
   aside = on;
@@ -688,7 +689,8 @@ function showPerf() {
   if (DOCK) perfChannel?.postMessage({ want: 1 });
   if (!perfOn) return;
   const out = DOCK && outReport && performance.now() - outReport.at < 3000 ? outReport : null;
-  if (ASIDE) stepAside(!!out && out.frame.fps > 0);
+  outLive = !!out && out.frame.fps > 0;
+  if (ASIDE) stepAside(outLive);
   const mine = perfReport();
   const lines = DOCK
     // Two short lines a window: the control window's column is narrow.
@@ -723,9 +725,22 @@ let last = t0, panelTick = 0;
 // still calls 60 or 144 times; the calls that come too soon are passed over.
 const FPS_CAP = Number(QUERY.get('fps')) > 0 ? Math.min(240, Number(QUERY.get('fps'))) : 0;
 let due = 0;                                                  // when the next frame may be drawn
-renderer.setAnimationLoop(() => {
+// The control window while the output window draws: every frame it puts on its own display can
+// cost the output window one of its frames (two displays, one clock in the browser), so it asks for
+// few. The light preview at 15 a second; with the preview off, the bars and numbers at 5.
+const QUIET_PANEL_MS = 200;
+const quietWait = () => (!DOCK || !outLive ? 0 : !preview ? QUIET_PANEL_MS : aside ? 1000 / ASIDE_FPS : 0);
+function tick() {
+  frame();
+  const wait = quietWait();
+  // Not asking the display at all between frames: a call passed over still wakes the window.
+  if (wait) setTimeout(() => requestAnimationFrame(tick), Math.max(0, wait - 8));
+  else requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+function frame() {
   const now = performance.now();
-  const cap = aside ? ASIDE_FPS : FPS_CAP;
+  const quiet = quietWait() > 0, cap = quiet ? 0 : FPS_CAP;
   if (cap) {
     if (now < due - 3) { watch?.tick(); return; }             // 3 ms: a display's frames don't arrive to the millisecond
     due = now - due > 2000 / cap ? now + 1000 / cap : due + 1000 / cap;   // keep the beat, unless it was lost
@@ -746,7 +761,7 @@ renderer.setAnimationLoop(() => {
     if (ctx.stale && !cur.marksStale) drawStaleMarker();
     gpu?.poll();                                              // closes what is open, and takes in earlier frames' times
   }
-  if ((panelTick = (panelTick + 1) % 3) === 0) updatePanel(shown);   // ~20 Hz is plenty for text
+  if (quiet || (panelTick = (panelTick + 1) % 3) === 0) updatePanel(shown);   // ~20 Hz is plenty for text
   const took = performance.now() - now;
   pageMs = pageMs === undefined ? took : pageMs + 0.1 * (took - pageMs);
-});
+}
