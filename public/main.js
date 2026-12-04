@@ -4,6 +4,7 @@ import { decodePacket } from './osc.js';
 import { createWatch } from './watch.js';
 import { Router, SONG, short } from './routing.js';
 import * as presets from './presets.js';
+import { groupSources, Learner } from './sources.js';
 import * as shader from './scenes/shader.js';
 import * as tunnel from './scenes/tunnel.js';
 import * as terrain from './scenes/terrain.js';
@@ -212,52 +213,84 @@ const $panel = document.getElementById('panel');
 const panelShown = () => DOCK || !$panel.classList.contains('hidden');
 let panelStale = true;
 
-// A target's menu of sources. Until it is opened it holds only what it shows, so a song with
-// hundreds of sources doesn't put hundreds of entries in every row.
-function sourceOptions(t, all) {
-  const none = router.spec.note?.[t] || 'none', src = router.route[t].src;
-  const opts = [`<option value="">— ${esc(none)} —</option>`];
-  if (all) opts.push(...router.sources.map((a) => `<option value="${esc(a)}">${esc(short(a))}</option>`));
-  else if (src && router.sources.includes(src)) opts.push(`<option value="${esc(src)}">${esc(short(src))}</option>`);
-  if (src && !router.sources.includes(src)) opts.push(`<option value="${esc(src)}">${esc(short(src))} (waiting)</option>`);
-  return opts.join('');
-}
-function fillSources(select, t) {
-  const stamp = `${router.sources.length}`;
-  if (select.dataset.full === stamp) return;
-  select.innerHTML = sourceOptions(t, true);
-  select.value = router.route[t].src || '';
-  select.dataset.full = stamp;
+// ---- the rows -------------------------------------------------------------------------------
+// One row a target. A scene that puts its targets in groups (the ReVuzz scene: a layer's params)
+// gets a heading for each, which folds its rows away and carries the group's own switch (the
+// layer's on/off), and a box above the table narrows the rows to what is typed in it.
+const $filter = document.getElementById('routeFilter');
+const FOLD_STORE = 'revuzzjs.fold';
+let folded = new Set();
+try { folded = new Set(JSON.parse(localStorage.getItem(FOLD_STORE)) ?? []); } catch {}
+const foldKey = (g) => `${cur.id}\n${cur.mod.info?.name ?? ''}\n${g}`;
+let rowTargets = [];                      // the targets that have a row, in order: keys 1-9 pick the first nine
+let heads = {};                           // group -> its heading's parts
+
+// What a target's source button says.
+function sourceLabel(t) {
+  const src = router.route[t].src;
+  if (learning?.t === t) return 'listening: move a control…';
+  if (!src) return `— ${router.spec.note?.[t] || 'none'} —`;
+  return short(src) + (router.sources.includes(src) ? '' : ' (waiting)');
 }
 
 function buildRoutes() {
   if (!panelShown()) { panelStale = true; return; }
   panelStale = false;
+  closePicker();
   $routes.replaceChildren();
-  rows = {};
-  const help = router.spec.help || {};
+  rows = {}; heads = {}; rowTargets = [];
+  const spec = router.spec, help = spec.help || {};
+  const switches = new Set(Object.values(spec.toggle ?? {}));
+  let group = null;
   router.targets.forEach((t, i) => {
+    const g = spec.group?.[t] ?? null;
+    if (g !== null && g !== group) {
+      group = g;
+      const tr = document.createElement('tr');
+      tr.className = 'group';
+      tr.innerHTML = `<td colspan="5"><button class="fold" title="fold or unfold this layer's parameters"></button><label><input type="checkbox"><b></b></label><span class="kind"></span><button class="back" title="hand the switch back to the project" hidden>×</button><span class="ms" title="the graphics card's time for this layer (the output window's while it is open)"></span></td>`;
+      tr.querySelector('b').textContent = g;
+      tr.querySelector('.kind').textContent = spec.groupNote?.[g] ?? '';
+      const sw = spec.toggle?.[g], box = tr.querySelector('input'), back = tr.querySelector('.back');
+      box.hidden = !sw;
+      if (sw) {
+        box.title = help[sw] || '';
+        box.onchange = () => { if (router.setHold(sw, box.checked ? 1 : 0)) { tellFollowers(sw); persist(); } box.blur(); };
+        back.onclick = () => { router.setSource(sw, null); persist(); buildRoutes(); };
+      }
+      tr.querySelector('.fold').onclick = () => {
+        const k = foldKey(g);
+        if (folded.has(k)) folded.delete(k); else folded.add(k);
+        localStorage.setItem(FOLD_STORE, JSON.stringify([...folded]));
+        showRows();
+      };
+      $routes.appendChild(tr);
+      heads[g] = { tr, box, back, sw, ms: tr.querySelector('.ms'), fold: tr.querySelector('.fold') };
+    }
+    if (switches.has(t)) return;                              // shown as its group's switch, not as a row
+    const n = rowTargets.push(t);
     const tr = document.createElement('tr');
     // A scene can say what drives an unrouted target (the ReVuzz scene: the project's own mapping).
-    const none = router.spec.note?.[t] || 'none';
+    const none = spec.note?.[t] || 'none';
     const src = router.route[t].src;
-    tr.innerHTML = `<td class="name" title="${esc(help[t] || '')}">${i + 1} ${esc(router.spec.display?.[t] ?? t)}</td>
+    tr.innerHTML = `<td class="name" title="${esc(help[t] || '')}">${n <= 9 ? n + ' ' : ''}${esc((g !== null && spec.label?.[t]) || spec.display?.[t] || t)}</td>
       <td><div class="bar"><i></i></div></td>
-      <td><select name="route${i}">${sourceOptions(t, false)}</select></td>
+      <td><button class="src" title="pick a source for this parameter, or have it learned"></button></td>
       <td class="gain" title="drag or scroll to change gain"></td>
       <td><button title="clear">×</button></td>`;
-    const select = tr.querySelector('select');
-    select.value = src || '';
-    // The whole list goes in as the menu is about to open.
-    select.onpointerdown = select.onfocus = select.onkeydown = () => fillSources(select, t);
-    select.onchange = () => { router.setSource(t, select.value); persist(); buildRoutes(); };
-    select.onblur = () => { if (panelStale) buildRoutes(); };          // sources that arrived while it was open
+    tr.dataset.find = `${g ?? ''} ${spec.label?.[t] ?? spec.display?.[t] ?? t}`.toLowerCase();
+    tr.dataset.group = g ?? '';
+    const pick = tr.querySelector('.src');
+    pick.textContent = sourceLabel(t);
+    pick.classList.toggle('none', !src);
+    pick.onclick = () => { sel = i; openPicker(t, pick); };
     tr.querySelector('.name').onclick = () => { sel = i; };
-    tr.querySelector('button').title = 'clear: no source, and no value set by hand';
-    tr.querySelector('button').onclick = () => { router.setSource(t, null); persist(); buildRoutes(); };
+    const clear = tr.querySelector('td:last-child button');
+    clear.title = 'clear: no source, and no value set by hand';
+    clear.onclick = () => { router.setSource(t, null); persist(); buildRoutes(); };
     // The bar of a target nothing drives is a slider: drag (or scroll) to set the value by hand.
     const bar = tr.querySelector('.bar');
-    const hand = !src && !router.spec.driven?.includes(t);
+    const hand = !src && !spec.driven?.includes(t);
     bar.classList.toggle('hand', hand);
     bar.title = hand ? 'drag or scroll to set by hand · × hands it back'
       : src ? 'follows its source' : `follows the ${none}`;
@@ -279,11 +312,33 @@ function buildRoutes() {
     $routes.appendChild(tr);
     rows[t] = { tr, bar: tr.querySelector('.bar i'), gain };
   });
-  $keys.textContent = Math.min(9, router.targets.length);   // later targets: click the name
+  $keys.textContent = Math.min(9, rowTargets.length);       // later targets: click the name
+  $filter.hidden = rowTargets.length < 9;                     // a short list needs no narrowing
+  showRows();
   buildSources();
 }
+// Which rows show: those of unfolded groups, or, while something is typed in the box, those it fits.
+function showRows() {
+  const words = $filter.hidden ? [] : $filter.value.toLowerCase().split(/\s+/).filter(Boolean);
+  const seen = new Set();
+  for (const t of rowTargets) {
+    const tr = rows[t].tr, g = tr.dataset.group;
+    const fits = words.every((w) => tr.dataset.find.includes(w));
+    tr.hidden = words.length ? !fits : !!g && folded.has(foldKey(g));
+    if (fits) seen.add(g);
+  }
+  for (const [g, h] of Object.entries(heads)) {
+    h.tr.hidden = words.length > 0 && !seen.has(g);
+    const shut = !words.length && folded.has(foldKey(g));
+    h.fold.textContent = shut ? '▸' : '▾';
+    h.tr.classList.toggle('shut', shut);
+  }
+}
+$filter.oninput = showRows;
+$filter.onkeydown = (e) => { if (e.key === 'Escape') { $filter.value = ''; showRows(); $filter.blur(); } };
+
 // The list of sources, and nothing else: all that a new source changes for a row is which of them
-// auto-routing gave it, and that waits while one of the menus is open.
+// auto-routing gave it, and that waits while the picker is open.
 function buildSources() {
   $sources.replaceChildren(...router.sources.map((a) => {
     const li = document.createElement('li');
@@ -302,9 +357,113 @@ function takeInSources() {
   sourcesGrew = false;
   persist();                                                  // auto-routing may have given targets the new sources
   if (!panelShown()) { panelStale = true; return; }
-  if ($routes.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') { panelStale = true; buildSources(); }
+  if (picking) { panelStale = true; buildSources(); fillPicker(); }
   else buildRoutes();
 }
+
+// ---- the source picker ------------------------------------------------------------------------
+// A list of every source under a search box, grouped by where it comes from (a tap, a machine's
+// params, the song), each with its value as it moves. Type to narrow it, arrows and Enter or a click
+// to pick, Esc to leave. "learn" listens instead: the next source moved by hand is taken (sources.js).
+const $picker = document.getElementById('picker'), $pickFind = document.getElementById('pickFind'), $pickList = document.getElementById('pickList');
+let picking = null;                       // { t, at: index of the lit entry }
+let learning = null;                      // { t, learner }
+function openPicker(t, anchor) {
+  if (learning) { stopLearning('stopped listening'); return; }
+  picking = { t, at: 0 };
+  $pickFind.value = '';
+  $picker.hidden = false;
+  // Under the button, or above it where there is no room below.
+  const b = anchor.getBoundingClientRect(), h = Math.min(340, innerHeight - 16), w = Math.max(260, b.width);
+  $picker.style.width = `${w}px`;
+  $picker.style.left = `${Math.max(8, Math.min(b.left, innerWidth - w - 8))}px`;
+  $picker.style.top = `${b.bottom + h + 4 <= innerHeight ? b.bottom + 2 : Math.max(8, b.top - h - 2)}px`;
+  $picker.style.maxHeight = `${h}px`;
+  fillPicker();
+  const cur = [...$pickList.querySelectorAll('li.item')].findIndex((li) => li.dataset.addr === (router.route[t].src ?? ''));
+  lightEntry(Math.max(0, cur), true);
+  $pickFind.focus();
+}
+function closePicker() {
+  if (!picking) return;
+  picking = null;
+  $picker.hidden = true;
+  if (panelStale) buildRoutes();                              // sources that arrived while it was open
+}
+function fillPicker() {
+  if (!picking) return;
+  const t = picking.t, src = router.route[t].src, query = $pickFind.value;
+  const parts = [];
+  if (!query.trim()) parts.push(`<li class="item" data-addr=""><span>— ${esc(router.spec.note?.[t] || 'none')} —</span><span></span></li>`);
+  if (src && !router.sources.includes(src) && !query.trim()) parts.push(`<li class="item" data-addr="${esc(src)}"><span>${esc(short(src))} (waiting)</span><span></span></li>`);
+  for (const g of groupSources(router.sources, query)) {
+    parts.push(`<li class="head">${esc(g.group)}</li>`);
+    for (const it of g.items) parts.push(`<li class="item" data-addr="${esc(it.address)}" title="${esc(it.address)}"><span>${esc(it.name)}</span><span></span></li>`);
+  }
+  if (!parts.length) parts.push(`<li class="head">no source has "${esc(query.trim())}" in its name</li>`);
+  $pickList.innerHTML = parts.join('');
+  for (const li of $pickList.querySelectorAll('li.item')) li.classList.toggle('cur', li.dataset.addr === (src ?? ''));
+  lightEntry(Math.min(picking.at, Math.max(0, $pickList.querySelectorAll('li.item').length - 1)));
+  showPickerValues();
+}
+function lightEntry(i, scroll = true) {
+  const items = $pickList.querySelectorAll('li.item');
+  if (!picking || !items.length) return;
+  picking.at = (i + items.length) % items.length;
+  items.forEach((li, k) => li.classList.toggle('lit', k === picking.at));
+  if (scroll) items[picking.at].scrollIntoView({ block: 'nearest' });
+}
+function showPickerValues() {
+  if (!picking) return;
+  for (const li of $pickList.querySelectorAll('li.item')) {
+    const a = li.dataset.addr;
+    li.lastChild.textContent = a && router.vals.has(a) ? router.vals.get(a).toFixed(3) : '';
+  }
+}
+function pickSource(address) {
+  const t = picking?.t;
+  if (!t) return;
+  router.setSource(t, address || null);
+  persist();
+  panelStale = true;                                          // closing the picker builds the rows again
+  closePicker();
+}
+$pickFind.oninput = () => { if (picking) { picking.at = 0; fillPicker(); } };
+$pickFind.onkeydown = (e) => {
+  if (e.key === 'ArrowDown') lightEntry(picking.at + 1);
+  else if (e.key === 'ArrowUp') lightEntry(picking.at - 1);
+  else if (e.key === 'Enter') { const li = $pickList.querySelectorAll('li.item')[picking.at]; if (li) pickSource(li.dataset.addr); }
+  else if (e.key === 'Escape') closePicker();
+  else return;
+  e.preventDefault();
+};
+$pickList.onclick = (e) => { const li = e.target.closest('li.item'); if (li) pickSource(li.dataset.addr); };
+$pickList.onpointermove = (e) => { const li = e.target.closest('li.item'); if (li) lightEntry([...$pickList.querySelectorAll('li.item')].indexOf(li), false); };
+addEventListener('pointerdown', (e) => { if (picking && !$picker.contains(e.target) && !e.target.closest?.('button.src')) closePicker(); }, true);
+addEventListener('resize', closePicker);
+
+// Learn: the next source the user moves becomes this target's.
+const learnVals = () => router.sources.map((a) => [a, router.vals.get(a) ?? 0]);
+function startLearning(t) {
+  picking = null; $picker.hidden = true;
+  learning = { t, learner: new Learner(learnVals(), performance.now()) };
+  buildRoutes();
+  presetMsg('listening: move a control in ReBuzz (Esc to stop)');
+}
+function stopLearning(text = '', cls = '') {
+  if (!learning) return;
+  learning = null;
+  buildRoutes();
+  presetMsg(text, cls);
+}
+function stepLearning(now) {
+  const { t, learner } = learning;
+  const got = learner.update(learnVals(), now);
+  if (got) { router.setSource(t, got); persist(); stopLearning(`learned ${short(got)} for ${router.spec.label?.[t] ?? t}`, 'ok'); }
+  else if (learner.timedOut) stopLearning('nothing was moved, so nothing was learned', 'bad');
+}
+document.getElementById('pickLearn').onclick = () => { if (picking) startLearning(picking.t); };
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && learning) { stopLearning('stopped listening'); e.preventDefault(); } }, true);
 
 // The desktop app's output window is told of a value set by hand or a gain as it changes, in a few
 // bytes, and takes the saved routing a moment later (see persist above).
@@ -514,6 +673,16 @@ let pps = 0;
 setInterval(() => { pps = packets; packets = 0; }, 1000);
 
 function updatePanel(shown) {
+  for (const h of Object.values(heads)) {
+    if (!h.sw) continue;
+    const r = router.route[h.sw], driven = router.spec.driven?.includes(h.sw);
+    const held = !r.src && r.hold !== null && !driven;
+    h.box.checked = shown[h.sw] >= 0.5;
+    h.box.disabled = !!driven || !!r.src;                     // the project's own mapping or automation has it
+    h.back.hidden = !held;
+    h.tr.classList.toggle('off', shown[h.sw] < 0.5);
+  }
+  showPickerValues();
   router.targets.forEach((t, i) => {
     const r = router.route[t], row = rows[t];
     if (!row) return;
@@ -553,7 +722,7 @@ addEventListener('keydown', (e) => {
   const t = router.targets[sel];
   const k = e.key;
   if (!t && '[]{}+-=_0'.includes(k)) return;            // a scene with no targets (an empty ReVuzz project)
-  if (k >= '1' && k <= '9') { if (Number(k) <= router.targets.length) sel = Number(k) - 1; }
+  if (k >= '1' && k <= '9') { const pick = rowTargets[Number(k) - 1] ?? (rowTargets.length ? null : router.targets[Number(k) - 1]); if (pick) sel = router.targets.indexOf(pick); }
   else if (k === 'n' || k === 'N') setScene(SCENES.indexOf(cur) + (e.shiftKey ? -1 : 1));
   else if (k === 'p' || k === 'P') cyclePreset(e.shiftKey ? -1 : 1);
   else if (k === ']' || k === '}') { router.cycle(t, 1); persist(); buildRoutes(); }
@@ -756,6 +925,11 @@ function showPerf() {
     const text = views[i] + (ms === undefined ? '' : ` · ${msText(ms)}`);
     if ($view.options[i + 1].textContent !== text) $view.options[i + 1].textContent = text;
   }
+  // And in each layer's heading in Layers and parameters.
+  for (const [g, h] of Object.entries(heads)) {
+    const text = msText(from.layers?.find((l) => l.name === g)?.ms);
+    if (h.ms.textContent !== text) h.ms.textContent = text;
+  }
 }
 setInterval(showPerf, 500);
 addEventListener('visibilitychange', () => frames.reset());   // a hidden page draws nothing: not a slow frame
@@ -784,5 +958,6 @@ renderer.setAnimationLoop(() => {
     gpu?.poll();                                              // closes what is open, and takes in earlier frames' times
   }
   if (sourcesGrew) takeInSources();
+  if (learning) stepLearning(now);
   if ((panelTick = (panelTick + 1) % 3) === 0 && panelShown()) updatePanel(shown);   // ~20 Hz is plenty for text
 });

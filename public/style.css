@@ -56,6 +56,32 @@ body.drop #panel { outline: 2px dashed #7fd38a; }
 #sceneInfoDiag select { max-width: 200px; }
 .pane > h2 { display: none; }
 
+/* Layers and parameters: a heading for each layer, the box that narrows the rows, and the source picker. */
+#routeFilter { width: 100%; box-sizing: border-box; margin: 0 0 4px; background: #151820; color: inherit; border: 1px solid #2a2f3a; font: inherit; padding: 1px 4px; }
+tr.group td { padding-top: 5px; border-bottom: 1px solid #232733; color: #aab2c2; white-space: nowrap; }
+tr.group b { font-weight: 600; color: #cdd3de; }
+tr.group.off b { color: #6c7486; text-decoration: line-through; }
+tr.group .fold { border: 0; background: none; padding: 0 4px 0 0; color: #7f8aa0; }
+tr.group .kind { color: #6c7486; margin-left: 8px; }
+tr.group .back { margin-left: 6px; }
+tr.group .ms { float: right; color: #7f8aa0; }
+tr.group input { margin: 0 5px 0 0; vertical-align: -2px; }
+button.src { width: 150px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: #151820; padding: 0 5px; }
+button.src.none { color: #8a93a5; }
+#picker { position: fixed; z-index: 30; display: flex; flex-direction: column; box-sizing: border-box; padding: 6px;
+  background: #10131a; border: 1px solid #46506a; border-radius: 5px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6); }
+#picker[hidden] { display: none; }
+#picker .row { margin: 0 0 4px; gap: 4px; }
+#pickFind { flex: 1; min-width: 0; background: #151820; color: inherit; border: 1px solid #2a2f3a; font: inherit; padding: 1px 4px; }
+#pickList { list-style: none; margin: 0; padding: 0; overflow-y: auto; min-height: 0; }
+#pickList li { display: flex; justify-content: space-between; gap: 8px; padding: 1px 4px; white-space: nowrap; }
+#pickList li.head { color: #7f8aa0; padding-top: 5px; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; }
+#pickList li.item { cursor: pointer; padding-left: 12px; }
+#pickList li.item span:first-child { overflow: hidden; text-overflow: ellipsis; }
+#pickList li.item span:last-child { color: #7f8aa0; }
+#pickList li.lit { background: #23314f; }
+#pickList li.cur span:first-child { color: #ffd873; }
+
 /* ?ui=dock: the desktop app's control window. The panel's sections become panes around a preview. */
 body.dock { display: grid; box-sizing: border-box; height: 100vh; padding: 8px; gap: 8px; background: #0b0d12;
   color-scheme: dark;
@@ -98,7 +124,7 @@ body.dock #perf { margin-bottom: 4px; }
 body.dock #paneRouting td.name { width: 190px; max-width: 260px; }
 body.dock #paneRouting .bar { width: 100%; min-width: 120px; }
 body.dock #paneRouting td:nth-child(2) { width: 38%; }
-body.dock #paneRouting select { width: 100%; min-width: 200px; }
+body.dock #paneRouting button.src { width: 100%; min-width: 200px; }
 body.dock #paneRouting td.gain { width: 56px; }
 body.dock #paneRouting td:last-child { width: 26px; }
 :root:has(body.dock) { color-scheme: dark; }
