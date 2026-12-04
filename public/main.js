@@ -760,7 +760,7 @@ function frame() {
     cur.view.render(shown, ctx, router);
     if (ctx.stale && !cur.marksStale) drawStaleMarker();
     gpu?.poll();                                              // closes what is open, and takes in earlier frames' times
-  }
+  } else cur.view.idle?.();
   if (quiet || (panelTick = (panelTick + 1) % 3) === 0) updatePanel(shown);   // ~20 Hz is plenty for text
   const took = performance.now() - now;
   pageMs = pageMs === undefined ? took : pageMs + 0.1 * (took - pageMs);

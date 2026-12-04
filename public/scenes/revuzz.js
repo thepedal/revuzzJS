@@ -271,6 +271,9 @@ export function create(renderer) {
   info.setAside = (on) => { pixelCap = on ? Math.min(maxPixels, 360 ** 2 * 16 / 9) : maxPixels; fit(); };
   return {
     resize(w, h) { viewW = w; viewH = h; fit(); },
+    // Not being drawn (the control window with its preview off): once the shaders are compiled the
+    // project has started as far as it will here, so it must not be found "on hold" next time.
+    idle() { if (stack.ready && frames < 3) { frames = 3; localStorage.removeItem(GUARD); } },
     render(shown, ctx, router) {
       if (!stack.ready || lost) { renderer.setRenderTarget(null); renderer.setClearColor(0x05070a); renderer.clear(); return; }
       fitCanvas();
