@@ -7,7 +7,9 @@
 //
 // Every float param is also a target in the routing panel, named "<layer>.<Param>". Routing one there
 // overrides the project for that param: it sweeps the param's declared [min, max] as the routed value
-// goes 0..1, like the other scenes. Clear it to hand the param back to the project.
+// goes 0..1, like the other scenes. Clear it to hand the param back to the project. A param nothing
+// drives (no mapping or automation in the project, no source in the panel) can be set by hand on its
+// bar, and stays there (Router.setHold).
 import { parseHeader, routableParams, missingUniforms, textParams, fontChoice } from '../revuzz/glsl.js';
 import { parseProject, readImport, isImage } from '../revuzz/project.js';
 import '../live.js';                 // a browser following the desktop app stores the app's project first
@@ -175,8 +177,13 @@ export const routes = {
   display: Object.fromEntries(TARGETS.map((x) => [x.t, shown(x)])),
   help: Object.fromEntries(TARGETS.map((x) => [x.t, `${x.t}: ${x.p.desc ?? ''} (${x.p.min}–${x.p.max})`])),
   note: Object.fromEntries(TARGETS.filter((x) => isMapped(x) || isAutomated(x)).map((x) => [x.t, isAutomated(x) ? 'project automation' : 'project mapping'])),
+  // For the panel: the value a bar position stands for, and the params the project drives itself
+  // (their bars follow it, and can't be dragged).
+  range: Object.fromEntries(TARGETS.map((x) => [x.t, [x.p.min, x.p.max]])),
+  driven: TARGETS.filter((x) => isMapped(x) || isAutomated(x)).map((x) => x.t),
   defaults: {},
 };
+const DRIVEN = new Set(routes.driven);
 
 export function create(renderer) {
   if (!project.sources || blocked) {
@@ -260,7 +267,9 @@ export function create(renderer) {
       for (const x of TARGETS) {
         const u = byName[x.layer].uniforms[x.p.name];
         if (!u) continue;
-        if (router.route[x.t].src) u.value = x.p.min + shown[x.t] * (x.p.max - x.p.min);
+        const r = router.route[x.t];
+        // A source wins anywhere; a value set by hand only where the project drives nothing.
+        if (r.src || (r.hold !== null && !DRIVEN.has(x.t))) u.value = x.p.min + shown[x.t] * (x.p.max - x.p.min);
         // Otherwise show where the project has put the param, so the panel's bars follow its mappings.
         else shown[x.t] = Math.min(1, Math.max(0, (u.value - x.p.min) / (x.p.max - x.p.min)));
       }

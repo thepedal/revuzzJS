@@ -18,6 +18,11 @@ td.name { width: 70px; max-width: 150px; overflow: hidden; text-overflow: ellips
 .bar { width: 70px; height: 8px; background: #1a1d24; position: relative; }
 .bar i { position: absolute; left: 0; top: 0; bottom: 0; background: #8c9ab3; }
 tr.sel .bar i { background: #ffd873; }
+/* A target nothing drives: its bar is a slider. Taller, so there is something to take hold of. */
+.bar.hand { cursor: ew-resize; touch-action: none; height: 12px; outline: 1px solid #2a2f3a; }
+.bar.hand:hover { outline-color: #6c7486; }
+tr.held .bar i, tr.sel.held .bar i { background: #6fb3d9; }
+tr.held td.gain { color: #6fb3d9; cursor: default; }
 select { width: 150px; background: #151820; color: inherit; border: 1px solid #2a2f3a; font: inherit; }
 td.gain { width: 40px; text-align: right; cursor: ns-resize; user-select: none; }
 button { background: #1b1f29; color: inherit; border: 1px solid #2a2f3a; border-radius: 3px; font: inherit;

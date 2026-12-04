@@ -163,3 +163,16 @@ test('a video is sent whole or in the part asked for', async () => {
   assert.deepEqual([r.status, r.body, r.head['Content-Length']], [200, '', 10]);
   assert.equal((await ask({}, 'GET', clip + '.nope')).status, 404);
 });
+
+test('values set by hand are saved, compared and merged like sources', () => {
+  const now = { smooth: true, route: { 'sky.Gain': { src: null, gain: 1, manual: true, hold: 0.25 }, 'sky.Tilt': { src: null, gain: 1, manual: true } } };
+  const text = proj.sidecarText('sky.revuzz', now);
+  const back = proj.parseSidecar(text).routing;
+  assert.deepEqual(back.route, { 'sky.Gain': { src: null, gain: 1, manual: true, hold: 0.25 } });
+  const targets = ['sky.Gain', 'sky.Tilt'];
+  assert.equal(proj.isDirty(back, now, targets), false);
+  assert.equal(proj.isDirty(null, now, targets), true);
+  assert.equal(proj.isDirty(back, { smooth: true, route: { 'sky.Gain': { src: null, gain: 1, hold: 0.5 } } }, targets), true);
+  assert.equal(proj.cleanRouting({ route: { a: { src: null, hold: 'x' }, b: { src: null, hold: 7 } } }).route.b.hold, 1);
+  assert.ok(!('a' in proj.cleanRouting({ route: { a: { src: null, hold: 'x' } } }).route));
+});

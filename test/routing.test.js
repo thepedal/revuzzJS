@@ -160,3 +160,30 @@ test('particles auto-route the LFO param to SWIRL, onset to BURST, and beat and 
   assert.equal(r.route.HUE.src, '/rebuzz/param/pedalfm/cutoff');   // a second param fills HUE
   assert.equal(r.route.SWIRL.src, '/rebuzz/param/pedalfm/lfo_mod');
 });
+
+test('a target with no source can be set by hand, and a source takes it back', () => {
+  const r = new Router();
+  feed(r, [['/rebuzz/param/a/b', 0.5]]);
+  assert.equal(r.setHold('HUE', 0.3), false);                 // HUE was auto-routed: it follows its source
+  r.setSource('HUE', null);
+  assert.equal(r.setHold('HUE', 1.7), true);
+  assert.equal(r.route.HUE.hold, 1);                          // clamped to the bar
+  r.setHold('HUE', 0.3);
+  r.lastRx = 0;                                               // stale: a routed target falls to 0, this one stays
+  assert.equal(r.step().HUE, 0.3);
+  feed(r, [['/rebuzz/param/a/c', 0.9]]);
+  assert.equal(r.route.HUE.src, null);                        // auto-routing leaves it alone
+
+  const saved = JSON.parse(JSON.stringify(r.save()));
+  assert.equal(saved.route.HUE.hold, 0.3);
+  assert.ok(!('hold' in saved.route.BRIGHT));
+  const again = new Router(saved);
+  assert.equal(again.step().HUE, 0.3);
+  again.load({ route: { HUE: { src: null, gain: 1, manual: true } } });   // a follower: the hold was cleared
+  assert.equal(again.route.HUE.hold, null);
+
+  r.setSource('HUE', '/rebuzz/param/a/c');
+  assert.equal(r.route.HUE.hold, null);
+  r.setSource('HUE', null); r.setHold('HUE', 0.5); r.reset();
+  assert.equal(r.route.HUE.hold, null);
+});
