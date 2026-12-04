@@ -450,7 +450,7 @@ async function okToLeave() {
   const { response } = await dialog.showMessageBox(control, {
     type: 'question', title: 'ReVuzzJS', buttons: ['Save', "Don't Save", 'Cancel'], defaultId: 0, cancelId: 2, noLink: true,
     message: `Save the routing changes for ${project.name}?`,
-    detail: 'The sources and gains set in Layers and parameters are replaced when another project opens.',
+    detail: 'The sources, gains and values set by hand in Layers and parameters are replaced when another project opens.',
   });
   if (response === 2) return false;
   return response === 1 || saveProject();

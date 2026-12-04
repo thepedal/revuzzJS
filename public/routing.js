@@ -42,7 +42,8 @@ export class Router {
     this.lastRx = 0;
     this.smooth = true;
     // manual = the user chose (or cleared) this target, so auto-routing leaves it alone.
-    this.route = Object.fromEntries(this.targets.map((t) => [t, { src: null, gain: 1, shown: 0, manual: false }]));
+    // hold = a value 0..1 set by hand on the panel's bar, for a target with no source (null: none).
+    this.route = Object.fromEntries(this.targets.map((t) => [t, { src: null, gain: 1, shown: 0, manual: false, hold: null }]));
     if (saved) this.load(saved);
   }
 
@@ -83,8 +84,17 @@ export class Router {
 
   setSource(t, src) {
     const r = this.route[t];
-    r.src = src || null; r.manual = true;
+    r.src = src || null; r.manual = true; r.hold = null;
     if (src) r.gain = this.gainFor(t, src);
+  }
+
+  // Set a target with no source by hand: it stays at v (0..1) whatever arrives, until it is given
+  // a source or cleared. A target that has a source keeps following it.
+  setHold(t, v) {
+    const r = this.route[t];
+    if (r.src || !Number.isFinite(v)) return false;
+    r.hold = Math.min(1, Math.max(0, v)); r.manual = true;
+    return true;
   }
 
   gainFor(t, src) { return this.spec.gain?.(t, src) ?? defaultGain(src); }
@@ -99,7 +109,7 @@ export class Router {
   scaleGain(t, f) { const r = this.route[t]; r.gain = Math.min(64, Math.max(0.05, r.gain * f)); }
 
   reset() {
-    for (const t of this.targets) Object.assign(this.route[t], { src: null, gain: 1, manual: false });
+    for (const t of this.targets) Object.assign(this.route[t], { src: null, gain: 1, manual: false, hold: null });
     this.autoroute();
   }
 
@@ -111,6 +121,7 @@ export class Router {
     const stale = this.stale, raw = this.spec.raw || [], out = {};
     for (const t of this.targets) {
       const r = this.route[t];
+      if (!r.src && r.hold !== null) { out[t] = r.shown = r.hold; continue; }   // set by hand: no easing, never stale
       let target = 0;
       if (r.src && !stale) target = Math.min(1, Math.max(0, (this.vals.get(r.src) ?? 0) * r.gain));
       if (this.smooth && !raw.includes(t)) r.shown += (target > r.shown ? 0.55 : 0.14) * (target - r.shown);
@@ -123,7 +134,8 @@ export class Router {
   save() {
     return { smooth: this.smooth,
       route: Object.fromEntries(this.targets.map((t) => {
-        const { src, gain, manual } = this.route[t]; return [t, { src, gain, manual }]; })) };
+        const { src, gain, manual, hold } = this.route[t];
+        return [t, { src, gain, manual, ...(!src && hold !== null ? { hold } : {}) }]; })) };
   }
 
   load(s) {
@@ -132,7 +144,8 @@ export class Router {
       const r = s.route?.[t];
       if (!r) continue;
       // A saved source that is not on the wire yet stays routed; it lights up when it arrives.
-      Object.assign(this.route[t], { src: r.src ?? null, gain: Number(r.gain) || 1, manual: !!r.manual });
+      const hold = r.src || r.hold == null || !Number.isFinite(Number(r.hold)) ? null : Math.min(1, Math.max(0, Number(r.hold)));
+      Object.assign(this.route[t], { src: r.src ?? null, gain: Number(r.gain) || 1, manual: !!r.manual || hold !== null, hold });
     }
   }
 }

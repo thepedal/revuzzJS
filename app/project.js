@@ -5,9 +5,10 @@
 //
 //   <project>.revuzz.revuzzjs.json
 //     { format: 'revuzzjs.project', version: 1, project: 'sprawl.revuzz', savedAt: ISO time,
-//       routing: { smooth, route: { '<layer>.<Param>': { src, gain, manual } } } }
+//       routing: { smooth, route: { '<layer>.<Param>': { src, gain, manual } or { src: null, hold } } } }
 //
-// which holds what can be changed here: the panel's overrides of the project's params. Save As
+// which holds what can be changed here: the panel's overrides of the project's params (a source, or a value
+// set by hand: hold, 0..1 across the param's range). Save As
 // copies the .revuzz byte for byte, so layers this port doesn't draw yet (some simulate layers)
 // come through untouched.
 
@@ -199,12 +200,15 @@ export function sendFile(file, req, res) {
 
 const cleanGain = (g) => (Number.isFinite(Number(g)) && Number(g) > 0 ? Math.min(64, Math.max(0.05, Number(g))) : 1);
 
-// Routing as it is compared and stored: only targets that have a source, since a cleared target
-// is the same as one never touched (the project drives it).
+// Routing as it is compared and stored: only targets that have a source or a value set by hand,
+// since a cleared target is the same as one never touched (the project drives it).
 export function cleanRouting(r) {
   const route = {};
   for (const [t, v] of Object.entries(r?.route ?? {})) {
     if (v && typeof v === 'object' && typeof v.src === 'string' && v.src) route[t] = { src: v.src, gain: cleanGain(v.gain), manual: true };
+    else if (v && typeof v === 'object' && v.hold != null && Number.isFinite(Number(v.hold))) {
+      route[t] = { src: null, gain: 1, manual: true, hold: Math.min(1, Math.max(0, Number(v.hold))) };
+    }
   }
   return { smooth: r?.smooth !== false, route };
 }
@@ -229,7 +233,7 @@ export function mergeRouting(saved, now, targets) {
   return { smooth: cur.smooth, route };
 }
 
-const key = (r) => JSON.stringify([r.smooth, Object.keys(r.route).sort().map((t) => [t, r.route[t].src, Math.round(r.route[t].gain * 1000)])]);
+const key = (r) => JSON.stringify([r.smooth, Object.keys(r.route).sort().map((t) => [t, r.route[t].src, Math.round(r.route[t].gain * 1000), r.route[t].hold == null ? null : Math.round(r.route[t].hold * 10000)])]);
 
 // Has the panel's routing moved away from what the file holds?
 export function isDirty(saved, now, targets) {

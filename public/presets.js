@@ -27,7 +27,7 @@ export function apply(preset, scenes) {
   for (const s of scenes) {
     const saved = preset.scenes[s.id];
     if (!saved) continue;
-    for (const t of s.router.targets) Object.assign(s.router.route[t], { src: null, gain: 1, manual: false });
+    for (const t of s.router.targets) Object.assign(s.router.route[t], { src: null, gain: 1, manual: false, hold: null });
     s.router.load(saved);
     s.router.autoroute();
   }
@@ -54,10 +54,13 @@ export function validate(p) {
     for (const [t, r] of Object.entries(s.route)) {
       if (!r || typeof r !== 'object') continue;
       const gain = Number(r.gain);
+      const src = typeof r.src === 'string' && r.src ? r.src : null;
+      const hold = !src && r.hold != null && Number.isFinite(Number(r.hold)) ? Math.min(1, Math.max(0, Number(r.hold))) : null;
       route[t] = {
-        src: typeof r.src === 'string' && r.src ? r.src : null,
+        src,
         gain: Number.isFinite(gain) && gain > 0 ? Math.min(64, Math.max(0.05, gain)) : 1,
-        manual: !!r.manual,
+        manual: !!r.manual || hold !== null,
+        ...(hold !== null ? { hold } : {}),                 // a value set by hand on the bar
       };
     }
     scenes[id] = { ...(typeof s.smooth === 'boolean' ? { smooth: s.smooth } : {}), route };

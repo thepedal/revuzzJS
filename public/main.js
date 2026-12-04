@@ -211,7 +211,27 @@ function buildRoutes() {
     select.value = src || '';
     select.onchange = () => { router.setSource(t, select.value); persist(); buildRoutes(); };
     tr.querySelector('.name').onclick = () => { sel = i; };
+    tr.querySelector('button').title = 'clear: no source, and no value set by hand';
     tr.querySelector('button').onclick = () => { router.setSource(t, null); persist(); buildRoutes(); };
+    // The bar of a target nothing drives is a slider: drag (or scroll) to set the value by hand.
+    const bar = tr.querySelector('.bar');
+    const hand = !src && !router.spec.driven?.includes(t);
+    bar.classList.toggle('hand', hand);
+    bar.title = hand ? 'drag or scroll to set by hand · × hands it back'
+      : src ? 'follows its source' : `follows the ${none}`;
+    if (hand) {
+      const setAt = (e) => {
+        const b = bar.getBoundingClientRect();
+        if (router.setHold(t, (e.clientX - b.left) / Math.max(1, b.width))) { showHold(t); persist(); }
+      };
+      bar.onpointerdown = (e) => { if (e.button !== 0) return; e.preventDefault(); bar.setPointerCapture(e.pointerId); sel = i; setAt(e); };
+      bar.onpointermove = (e) => { if (bar.hasPointerCapture(e.pointerId)) setAt(e); };
+      bar.onwheel = (e) => {
+        e.preventDefault();
+        const from = router.route[t].hold ?? router.route[t].shown;
+        if (router.setHold(t, from + (e.deltaY < 0 ? 0.01 : -0.01))) { showHold(t); persist(); }
+      };
+    }
     const gain = tr.querySelector('.gain');
     gain.onwheel = (e) => { e.preventDefault(); router.scaleGain(t, e.deltaY < 0 ? 1.1 : 1 / 1.1); persist(); };
     $routes.appendChild(tr);
@@ -230,6 +250,22 @@ function buildRoutes() {
     $sources.replaceChildren(Object.assign(document.createElement('li'), { className: 'hint',
       textContent: 'Nothing received yet. Press play in ReBuzz; taps and parameters are listed here as they arrive.' }));
   }
+}
+
+// A value set by hand, drawn at once (the panel otherwise catches up a few times a second).
+function showHold(t) {
+  const row = rows[t], r = router.route[t];
+  if (!row || r.hold === null) return;
+  row.bar.style.width = (r.hold * 100).toFixed(1) + '%';
+  row.tr.classList.add('held');
+  row.gain.textContent = holdText(t, r.hold);
+}
+// What a bar position stands for: the param's own value where the scene gives its range.
+function holdText(t, hold) {
+  const range = router.spec.range?.[t];
+  if (!range) return hold.toFixed(2);
+  const v = range[0] + hold * (range[1] - range[0]), span = Math.abs(range[1] - range[0]);
+  return v.toFixed(span >= 100 ? 0 : span >= 10 ? 1 : span >= 1 ? 2 : 3);
 }
 
 $smooth.onchange = () => { router.smooth = $smooth.checked; persist(); };
@@ -413,8 +449,11 @@ function updatePanel(shown) {
     const r = router.route[t], row = rows[t];
     row.tr.classList.toggle('sel', i === sel);
     row.tr.classList.toggle('unrouted', !r.src);
+    const held = !r.src && r.hold !== null && !router.spec.driven?.includes(t);
+    row.tr.classList.toggle('held', held);
     row.bar.style.width = (shown[t] * 100).toFixed(1) + '%';
-    row.gain.textContent = '×' + r.gain.toFixed(2);
+    row.gain.textContent = held ? holdText(t, r.hold) : '×' + r.gain.toFixed(2);
+    row.gain.title = held ? 'the value set by hand' : 'drag or scroll to change gain';
   });
   const used = new Set(router.targets.map((t) => router.route[t].src));
   for (const li of $sources.children) {

@@ -152,7 +152,7 @@ in `package.json` publishes them as a new release.
 | **Open Project…** | `Ctrl+O` | Pick a `.revuzz` file. Its shaders, images and videos are read from disk with it, so there is nothing to add by hand. |
 | **Open Recent** | | The last ten projects. |
 | **Reload Project from Disk** | `F5` | Read the project and its files again after saving it in ReVuzz. The routing on screen stays. |
-| **Save** | `Ctrl+S` | Write the routing set under **Layers and parameters** to `<project>.revuzz.revuzzjs.json`, beside the project. |
+| **Save** | `Ctrl+S` | Write the routing and the values set by hand under **Layers and parameters** to `<project>.revuzz.revuzzjs.json`, beside the project. |
 | **Save As…** | `Ctrl+Shift+S` | Copy the project under another name, with this routing. |
 | **Close Project** | | Back to the demo. |
 | **Shader and Media Folders** | | Extra folders to look in, such as ReVuzz's own `shaders` folder. |
@@ -276,6 +276,12 @@ float param of every layer is still a target, named `<layer>.<Param>`, and its b
 project has put it. A target the project maps reads "project mapping" in its dropdown. Pick a source
 there to override the project for that param: it then sweeps the param's declared min..max as the routed
 value goes 0..1. Clear it (`0` or ×) to hand the param back to the project.
+
+A param nothing drives (no mapping or automation in the project, and no source picked) has a taller
+bar: drag it, or scroll over it, to set the param by hand. It turns blue, the last column shows the
+param's value, and it stays there until you pick a source or clear it with ×. These values are saved
+with the routing: in presets, and by **Save** in the desktop app. In the other scenes a target with
+no source can be set the same way.
 
 The demo stacks plasma, a disc, zoom trails, an RGB split, a vignette and the AgX tonemap. Its mappings:
 
