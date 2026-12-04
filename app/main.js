@@ -23,6 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createBridge } from '../lib/bridge.js';
+import { buildId } from '../lib/build.js';
 import { cleanConfig, outputUrl, controlUrl } from './config.js';
 import * as proj from './project.js';
 import { createLive } from './live.js';
@@ -51,6 +52,8 @@ app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
+// The commit a checkout is running, for the version line: read once, it is the code that was loaded.
+const BUILD = buildId(path.join(path.dirname(fileURLToPath(import.meta.url)), '..'));
 let control = null, panels = null, output = null, sender = null, bridge = null;
 let panelsRect = null;
 let lastError = '', lastStats = null, quitting = false;
@@ -82,7 +85,7 @@ function state() {
     })),
     project: { name: project.name, path: project.path, dirty: project.dirty },
     link: linkState,
-    version: app.getVersion(), angleNow: app.commandLine.getSwitchValue('use-angle') || 'default',
+    version: app.getVersion() + (BUILD ? ` (${BUILD})` : ''), angleNow: app.commandLine.getSwitchValue('use-angle') || 'default',
   };
 }
 const push = () => control?.webContents.send('state', state());
@@ -709,7 +712,7 @@ else {
     openControl();
     showProject();
     for (const ev of ['display-added', 'display-removed']) screen.on(ev, push);
-    log(`ReVuzzJS ${app.getVersion()} · Electron ${process.versions.electron} · settings in ${configFile}`);
+    log(`ReVuzzJS ${app.getVersion()}${BUILD ? ` (${BUILD})` : ''} · Electron ${process.versions.electron} · settings in ${configFile}`);
     if (config.autostart) await startBridge();
     if (config.output.autoOpen && bridge?.running) openOutput();
     openFromArgs(process.argv);
