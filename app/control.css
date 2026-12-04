@@ -38,6 +38,16 @@ ul { list-style: none; margin: 0; padding: 0; }
 kbd { border: 1px solid #3a3f4a; border-radius: 2px; padding: 0 3px; font: inherit; color: #aab2c2; }
 #log { flex: 1; min-height: 60px; margin: 4px 0 0; padding: 4px 6px; background: #0b0d12; border: 1px solid #20242e; border-radius: 3px;
   overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 11px; color: #9aa3b5; user-select: text; }
+#guide h2 { display: flex; align-items: center; }
+#guide h2 button { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: normal; }
+#steps { list-style: none; margin: 0; padding: 0; }
+#steps li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 0 6px; margin: 6px 0 0; }
+#steps .tick { width: 12px; height: 12px; margin-top: 2px; border: 1px solid #46506a; border-radius: 50%; box-sizing: border-box; }
+#steps li.done .tick { background: #7fd38a; border-color: #7fd38a; box-shadow: 0 0 6px #7fd38a66; }
+#steps li.next .title { color: #e6ebf5; }
+#steps li.done .title { color: #8a93a5; }
+#steps .hint { margin: 1px 0 0; overflow-wrap: anywhere; }
+#steps button { margin-top: 3px; }
 #projName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #e6ebf5; }
 #linkText { width: 100%; box-sizing: border-box; margin: 4px 0 0; background: #151820; color: inherit; border: 1px solid #2a2f3a;
   border-radius: 3px; font: inherit; font-size: 11px; padding: 3px 5px; resize: vertical; white-space: pre; }

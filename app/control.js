@@ -53,6 +53,7 @@ function render() {
   $('onTop').checked = o.onTop; $('autoOpen').checked = o.autoOpen;
 
   renderLink();
+  renderGuide();
 
   $('angle').value = c.angle;
   $('angleNote').hidden = c.angle === st.angleNow;
@@ -67,13 +68,54 @@ function render() {
 function renderStats() {
   const s = st?.running ? st.stats : null;
   $('rate').textContent = s ? `${Math.round(s.packets / s.seconds)} pkt/s · ${(s.bytes / s.seconds / 1024).toFixed(1)} KB/s` : st?.running ? 'waiting for OSC' : '–';
-  $('senders').textContent = s?.senders.length ? s.senders.join(', ') : st?.running ? 'none yet' : '–';
+  const testPorts = new Set((st?.signal?.ports ?? []).map((p) => `127.0.0.1:${p}`));
+  $('senders').textContent = s?.senders.length ? s.senders.map((a) => (testPorts.has(a) ? 'test signal' : a)).filter((a, i, all) => all.indexOf(a) === i).join(', ') : st?.running ? 'none yet' : '–';
   $('viewers').textContent = s ? String(s.browsers) : '–';
   $('watching').textContent = s ? `${s.watchers} watching · ${s.audio ? `sound ${(s.audioBytes / s.seconds * 8 / 1000).toFixed(0)} kb/s` : 'no sound sent'}` : '–';
   $('senderOpen').disabled = !st?.running;
   renderLink();
+  renderGuide();
   if (st?.running) $('dot').className = 'dot ' + (s?.packets ? 'ok' : 'warn');
 }
+
+// Getting started (guide.js): what is in place and what to do next. Rows are made once and then
+// only changed, so a button isn't swapped out from under the pointer when the numbers move.
+const guideRows = new Map();
+const guideDo = (request) => (request === 'bridge-toggle' ? toggleBridge() : api.request(request));
+function renderGuide() {
+  if (!st) return;
+  $('guide').hidden = !st.config.guide;
+  if (!st.config.guide) return;
+  const steps = guideSteps(st), next = steps.find((x) => !x.done)?.key;
+  for (const step of steps) {
+    let row = guideRows.get(step.key);
+    if (!row) {
+      const li = document.createElement('li');
+      const body = document.createElement('div');
+      row = { li, title: Object.assign(document.createElement('div'), { className: 'title' }),
+        hint: Object.assign(document.createElement('div'), { className: 'hint' }), button: document.createElement('button'), request: '' };
+      row.button.onclick = () => guideDo(row.request);
+      body.append(row.title, row.hint, row.button);
+      li.append(Object.assign(document.createElement('span'), { className: 'tick' }), body);
+      $('steps').append(li);
+      guideRows.set(step.key, row);
+    }
+    row.li.className = step.done ? 'done' : step.key === next ? 'next' : '';
+    if (row.title.textContent !== step.title) row.title.textContent = step.title;
+    if (row.hint.textContent !== step.hint) row.hint.textContent = step.hint;
+    row.hint.hidden = step.done && !step.action;              // a step that is in place needs no more than its tick
+    row.li.title = step.done ? step.hint : '';
+    row.button.hidden = !step.action;
+    if (step.action) {
+      if (row.button.textContent !== step.action.label) row.button.textContent = step.action.label;
+      row.button.disabled = !!step.action.disabled || busy;
+      row.button.className = step.key === next ? 'primary' : '';
+      row.request = step.action.request;
+    }
+  }
+  $('guideHide').textContent = next ? 'hide' : 'all set · hide';
+}
+$('guideHide').onclick = () => set({ guide: false });
 
 // The link to a server for viewers over the internet.
 let linkOpen = false, linkError = '';

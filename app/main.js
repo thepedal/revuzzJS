@@ -23,6 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createBridge } from '../lib/bridge.js';
+import { createTestSignal } from '../lib/testsignal.js';
 import { cleanConfig, outputUrl, controlUrl } from './config.js';
 import * as proj from './project.js';
 import { createLive } from './live.js';
@@ -72,6 +73,7 @@ function state() {
     pageUrl: `http://localhost:${config.httpPort}/`, lanUrls: lanUrls(),
     output: { open: !!output, fullscreen: !!output?.isFullScreen() },
     sender: { open: !!sender },
+    signal: { on: !!signal?.running, ports: signal?.ports ?? [] },
     displays: screen.getAllDisplays().map((d, i) => ({
       id: d.id, label: `${i + 1}: ${d.label || 'display'} ${d.size.width}×${d.size.height}` +
         (d.id === screen.getPrimaryDisplay().id ? ' (main)' : ''),
@@ -110,9 +112,29 @@ async function startBridge() {
   push();
 }
 async function stopBridge() {
+  stopSignal();
   await bridge?.stop();
   lastStats = null;
   showPanels();
+  push();
+}
+
+// ---- the test signal (lib/testsignal.js) --------------------------------------------------------
+// A stand-in for ReBuzz, sent to the bridge's own OSC port: something to look at and route before
+// ReBuzz is set up. It stops with the bridge and never starts by itself.
+let signal = null;
+function stopSignal() {
+  if (!signal?.running) return;
+  signal.stop(); signal = null;
+  log('test signal: stopped');
+}
+async function toggleSignal() {
+  if (signal?.running) stopSignal();
+  else if (bridge?.running) {
+    signal = createTestSignal({ host: '127.0.0.1', port: config.oscPort });
+    try { await signal.start(); log(`test signal: playing to udp://127.0.0.1:${config.oscPort} (128 bpm, one tap, two params)`); }
+    catch (e) { signal = null; log(`test signal: could not start: ${e.message}`); }
+  }
   push();
 }
 
@@ -614,7 +636,9 @@ function buildMenu() {
       { type: 'separator' },
       { role: 'quit' },
     ] },
-    { label: '&View', submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' },
+    { label: '&View', submenu: [
+      { label: '&Getting Started', type: 'checkbox', checked: config.guide, click: (item) => { config = cleanConfig({ ...config, guide: item.checked }); saveConfig(); push(); } },
+      { type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' },
       { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
   ]));
 }
@@ -636,6 +660,7 @@ const handlers = {
     const before = config;
     config = cleanConfig({ ...config, ...patch, output: { ...config.output, ...(patch?.output ?? {}) } });
     saveConfig();
+    if (before.guide !== config.guide) buildMenu();
     if (output) {
       if (before.output.onTop !== config.output.onTop) output.setAlwaysOnTop(config.output.onTop);
       if (before.output.res !== config.output.res && bridge?.running) output.loadURL(outputUrl(config));
@@ -684,6 +709,7 @@ const handlers = {
   'link-setup': (text) => setupLink(text),
   'link-remove': () => removeLink(),
   'link-get-wireguard': () => { shell.openExternal(link.WIREGUARD_URL); },
+  'signal-toggle': () => toggleSignal(),
 };
 for (const [name, fn] of Object.entries(handlers)) {
   ipcMain.handle(name, (e, arg) => {
@@ -715,5 +741,5 @@ else {
   });
   app.on('before-quit', () => { quitting = true; });
   app.on('window-all-closed', () => app.quit());
-  app.on('will-quit', () => { bridge?.stop(); });
+  app.on('will-quit', () => { signal?.stop(); bridge?.stop(); });
 }
