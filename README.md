@@ -140,7 +140,10 @@ in `package.json` publishes them as a new release.
   geometry layers alone, **Frame rate** for a limit of 60 or 30, and **lower the detail to hold the
   frame rate** to have the app pick the detail itself (see [ReVuzz projects](#revuzz-projects)).
   **Preview** is for this window's own preview: light (540p, 30 frames a second, the default) leaves
-  more of the graphics card to the output window. It follows the scene, routing, presets and project chosen in the control window, and
+  more of the graphics card to the output window, and while the output window is open it drops to
+  360p and 15 frames a second (the readout says "making room"), because one card draws both
+  pictures. Holding the frame rate also reacts to frames that come late while the output window's
+  own GPU time looks fine, which is what another window on the same card looks like. The output window follows the scene, routing, presets and project chosen in the control window, and
   keeps drawing while it is covered.
 - **Project and scene**, **Layers and parameters**, **Presets**, **Sources**: the page's panel, laid
   out as panes around a preview. Everything works as in the browser, including dropping a `.revuzz`

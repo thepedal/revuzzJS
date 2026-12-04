@@ -510,6 +510,7 @@ export function createStack(renderer, layers, sources, { geometryScale = 1 } = {
     // What the timer has measured: the size drawn at, and milliseconds for each layer that draws, in
     // the order of `views` (a layer that is off, or not measured yet, has none). A master light's time
     // includes its shadow maps, a simulate layer's its agents' step.
+    size: () => [w, h],
     timings() {
       const parts = live.map((l, i) => ({ l, ms: gpu?.ms(`layer:${i}`) })).filter((x) => x.l.mat)
         .map((x) => ({ name: x.l.name, kind: x.l.kind, ms: x.l.enabled ? x.ms : undefined }));

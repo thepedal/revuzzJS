@@ -84,12 +84,13 @@ if (watch) window.revuzzjsWatch = watch; else connect();
 // ---- three.js -----------------------------------------------------------------------------
 const canvas = document.getElementById('gl');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 
 // The picture fills the window, or the preview pane in the control window.
 const viewW = () => (DOCK ? Math.max(1, canvas.clientWidth) : innerWidth);
 const viewH = () => (DOCK ? Math.max(1, canvas.clientHeight) : innerHeight);
+const DPR = Math.min(devicePixelRatio, 2);
 function resize() {
+  renderer.setPixelRatio(DPR);                                // a ReVuzz project sets the canvas to its picture's size while it shows
   renderer.setSize(viewW(), viewH(), false);
   for (const s of SCENES) s.view?.resize(viewW(), viewH());
 }
@@ -114,10 +115,11 @@ const $scene = document.getElementById('scene');
 $scene.replaceChildren(...SCENES.map((s, i) => new Option(`${i + 1}/${SCENES.length} ${s.name}`, s.id)));
 $scene.onchange = () => { setScene(SCENES.findIndex((s) => s.id === $scene.value)); $scene.blur(); };
 
+let aside = false;                                            // the preview is making room for the output window (see stepAside)
 function setScene(i) {
   cur = SCENES[(i % SCENES.length + SCENES.length) % SCENES.length];
   router = cur.router;
-  if (!cur.view) { cur.view = cur.mod.create(renderer); cur.view.resize(viewW(), viewH()); }
+  if (!cur.view) { cur.view = cur.mod.create(renderer); cur.view.resize(viewW(), viewH()); if (aside) cur.mod.info?.setAside?.(true); }
   if (!FOLLOW) localStorage.setItem(SCENE_STORE, cur.id);
   history.replaceState(null, '', '#' + cur.id);
   $scene.value = cur.id;
@@ -125,6 +127,7 @@ function setScene(i) {
   $smooth.checked = router.smooth;
   showSceneInfo();
   buildRoutes();
+  resize();                                                   // the canvas back to the window's size after a project had it
 }
 
 // ---- scene info (the ReVuzz scene: which project loaded, and what was left out) ---------------
@@ -640,6 +643,16 @@ if (perfChannel) perfChannel.onmessage = (e) => {
   if (OUTPUT && m?.want) wantedAt = performance.now();        // the control window is looking
   else if (DOCK && m?.report) outReport = { ...m.report, at: performance.now() };
 };
+// ?aside=1 (the control window's light preview): while the output window is drawing, the preview
+// takes a small share of the graphics card (360p, 15 frames a second). One card draws both
+// pictures, and the output window's is the one that counts.
+const ASIDE = DOCK && QUERY.get('aside') === '1', ASIDE_FPS = 15;
+function stepAside(on) {
+  if (on === aside) return;
+  aside = on;
+  cur.mod.info?.setAside?.(on);
+  frames.reset();
+}
 const timing = () => perfOn || !!cur.mod.info?.wantsTimer || performance.now() - wantedAt < 5000;
 function setPerf(on) {
   perfOn = on;
@@ -653,13 +666,14 @@ function perfReport() {
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   return { frame: frames.read(), scene: cur.id,
     gpu: t ? t.total : gpuTimer?.ms('frame'), width: t?.width ?? size.x, height: t?.height ?? size.y,
-    geometry: t?.geometry ?? null, auto: t?.auto ?? null,
+    geometry: t?.geometry ?? null, auto: t?.auto ?? null, aside,
     layers: t ? t.layers.map((l) => ({ name: l.name, ms: l.ms })) : null };
 }
 // "GPU 9.8 ms at 1280×720", with "auto 70%" while the detail is being held down and the geometry's own size if it has one.
 const gpuText = (r) => (r.gpu === undefined ? '' : ` · GPU ${msText(r.gpu)}`) + ` at ${r.width}×${r.height}`
   + (r.auto !== null && r.auto !== undefined && r.auto < 1 ? ` (auto ${Math.round(r.auto * 100)}%)` : '')
-  + (r.geometry ? `, geometry ${r.geometry[0]}×${r.geometry[1]}` : '');
+  + (r.geometry ? `, geometry ${r.geometry[0]}×${r.geometry[1]}` : '')
+  + (r.aside ? ' (making room)' : '');
 const lineOf = (r) => frameText(r.frame) + (r.frame.fps ? gpuText(r) : '');
 // Slow: frames are being missed, or the graphics card needs most of a frame's time.
 const isSlow = (r) => r.frame.dropped > 2 || (r.gpu !== undefined && r.frame.refresh > 0 && r.gpu > 0.8 * r.frame.refresh);
@@ -669,8 +683,9 @@ function showPerf() {
   if (OUTPUT && timing()) perfChannel?.postMessage({ report: perfReport() });
   if (DOCK) perfChannel?.postMessage({ want: 1 });
   if (!perfOn) return;
-  const mine = perfReport();
   const out = DOCK && outReport && performance.now() - outReport.at < 3000 ? outReport : null;
+  if (ASIDE) stepAside(!!out && out.frame.fps > 0);
+  const mine = perfReport();
   const lines = DOCK
     // Two short lines a window: the control window's column is narrow.
     ? [['preview', preview ? mine : null, 'off'], ['output ', out, 'window closed']].map(([name, r, none]) => ({ slow: !!r && isSlow(r),
@@ -706,9 +721,10 @@ const FPS_CAP = Number(QUERY.get('fps')) > 0 ? Math.min(240, Number(QUERY.get('f
 let due = 0;                                                  // when the next frame may be drawn
 renderer.setAnimationLoop(() => {
   const now = performance.now();
-  if (FPS_CAP) {
+  const cap = aside ? ASIDE_FPS : FPS_CAP;
+  if (cap) {
     if (now < due - 3) { watch?.tick(); return; }             // 3 ms: a display's frames don't arrive to the millisecond
-    due = now - due > 2000 / FPS_CAP ? now + 1000 / FPS_CAP : due + 1000 / FPS_CAP;   // keep the beat, unless it was lost
+    due = now - due > 2000 / cap ? now + 1000 / cap : due + 1000 / cap;   // keep the beat, unless it was lost
   }
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;

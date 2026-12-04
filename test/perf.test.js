@@ -101,12 +101,13 @@ test('times read short', () => {
 });
 
 // Run a governor against a pretend GPU whose time goes with the pixel count: `full` ms at scale 1.
-function run(governor, seconds, full, { timer = true, fps = 60, from = 0 } = {}) {
+function run(governor, seconds, full, { timer = true, fps = 60, from = 0, other = 0 } = {}) {
   const budget = 1000 / fps;
   let now = from, scale = governor.scale, changes = 0;
   while (now < from + seconds * 1000) {
     const gpu = full * scale * scale;
-    const frame = Math.max(1, Math.ceil(gpu / budget - 1e-9)) * budget;      // vsync: late frames wait for the next refresh
+    // vsync: late frames wait for the next refresh. `other`: ms of the card's time that another window takes.
+    const frame = Math.max(1, Math.ceil((gpu + other) / budget - 1e-9)) * budget;
     now += frame;
     const next = governor.sample(now, timer ? gpu : undefined, frame);
     if (next !== scale) { changes++; scale = next; }
@@ -152,4 +153,13 @@ test('without GPU times: steps down while frames are late, then tries going back
 test('a frame-rate cap is the budget', () => {
   const g = new DetailGovernor({ budget: 1000 / 30 });
   assert.equal(run(g, 10, 23, { fps: 30 }).scale, 1);          // 23 ms fits in a 30 fps frame
+});
+
+test('with GPU times that fit but late frames (another window on the card): detail still drops', () => {
+  const g = new DetailGovernor({ budget: 1000 / 60 });
+  const r = run(g, 30, 14, { other: 9 });                     // 14 ms of its own: under 90% of a frame
+  assert.ok(r.gpu + 9 <= 1000 / 60 * 1.01, `${(r.gpu + 9).toFixed(1)} ms in all`);
+  assert.ok(r.scale < 1 && r.scale > 0.35);
+  const free = run(g, 120, 14, { from: r.now });              // the other window goes away
+  assert.equal(free.scale, 1);
 });

@@ -19,7 +19,7 @@ test('good settings are kept', () => {
 
 test('window URLs', () => {
   const c = cleanConfig({ httpPort: 8081, output: { res: '540' } });
-  assert.equal(controlUrl(c), 'http://localhost:8081/?ui=dock&res=540&fps=30');             // the light preview
+  assert.equal(controlUrl(c), 'http://localhost:8081/?ui=dock&res=540&fps=30&aside=1');             // the light preview
   assert.equal(controlUrl(cleanConfig({ preview: 'full' })), 'http://localhost:8080/?ui=dock');
   assert.equal(outputUrl(c), 'http://localhost:8081/?follow=1&panel=0&res=540');
   assert.equal(outputUrl(cleanConfig(null)), 'http://localhost:8080/?follow=1&panel=0');

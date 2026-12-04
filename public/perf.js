@@ -153,27 +153,33 @@ export class DetailGovernor {
     const gpu = this.gpuN ? this.gpuSum / this.gpuN : undefined, frame = this.frameSum / this.n;
     this.since = null;
     let next = this.scale;
-    if (gpu !== undefined) {
-      const load = gpu / this.budget;
-      if (load > 0.9) next = this.scale * Math.max(0.7, Math.sqrt(0.8 / load));
-      else if (load < 0.55 && this.scale < 1) next = this.scale * Math.min(1.2, Math.sqrt(0.75 / load));
-    } else {
-      const late = frame > 1.12 * this.budget, probed = this.probedFrom;
-      this.probedFrom = null;
-      if (late) {
-        // Late right after a step up: that step was too much, so wait twice as long before the next.
-        if (probed !== null) { next = probed; this.probeWait = Math.min(60000, this.probeWait * 2); }
-        else next = this.scale * 0.85;
-        this.nextProbe = now + this.probeWait;
-      } else if (this.scale < 1) {
+    const late = frame > 1.12 * this.budget, probed = this.probedFrom;
+    this.probedFrom = null;
+    const load = gpu === undefined ? undefined : gpu / this.budget;
+    if (load > 0.9) next = this.scale * Math.max(0.7, Math.sqrt(0.8 / load));
+    else if (late) {
+      // Late with no GPU time to go by, or with a GPU time that fits: the card is busy with something
+      // this page can't see (another window's picture). Late right after a step up: that step was
+      // too much, so wait twice as long before the next.
+      if (probed !== null) { next = probed; this.probeWait = Math.min(60000, this.probeWait * 2); }
+      else next = this.scale * 0.85;
+      this.nextProbe = now + this.probeWait;
+    } else if (this.scale < 1 && (load === undefined || load < (this.nextProbe === null ? 0.55 : 0.8))) {
+      // Back up: straight to what the GPU time says fits, unless lateness is what brought it down.
+      if (load !== undefined && this.nextProbe === null) next = this.scale * Math.min(1.2, Math.sqrt(0.75 / load));
+      else {
         this.nextProbe ??= now + this.probeWait;
-        if (now >= this.nextProbe) { this.probedFrom = this.scale; next = this.scale * 1.1; this.nextProbe = now + this.probeWait; }
+        if (now >= this.nextProbe) {
+          this.probedFrom = this.scale; this.nextProbe = now + this.probeWait;
+          next = this.scale * (load === undefined ? 1.1 : Math.min(1.1, Math.sqrt(0.88 / load)));
+        }
       }
     }
     next = Math.min(1, Math.max(this.min, next));
     // A change too small to be worth new buffers, unless it reaches one of the ends.
     if (next !== 1 && next !== this.min && Math.abs(next - this.scale) / this.scale < 0.04) { this.probedFrom = null; return this.scale; }
     if (next !== this.scale) { this.scale = next; this.quietUntil = now + this.settle; }
+    if (this.scale === 1 && this.probedFrom === null && gpu !== undefined) this.nextProbe = null;
     return this.scale;
   }
 }

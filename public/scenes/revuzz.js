@@ -205,6 +205,7 @@ export function create(renderer) {
   const stack = createStack(renderer, project.layers, project.sources, { geometryScale });
   const governor = AUTO ? new DetailGovernor({ budget: 1000 / (fpsArg > 0 ? fpsArg : 60) }) : null;
   let viewW = 2, viewH = 2, autoScale = 1, viewing = -1, measured = 0;
+  let pixelCap = maxPixels;                                   // less while the preview makes room for the output window
   let frames = 0, lost = false;
   stack.prepare((done, of, name) => tell({ text: done < of ? `${project.name}: compiling shaders ${done + 1} of ${of} (${name})…` : summary }));
   renderer.domElement.addEventListener('webglcontextlost', () => {
@@ -254,15 +255,25 @@ export function create(renderer) {
     u.value = Number.isFinite(value) ? Math.min(hi, Math.max(lo, value)) : Number(l.bases[param] ?? p.default ?? 0);
   }
 
+  function fit() {
+    const dpr = Math.min(devicePixelRatio, 2);                // main.js's; the renderer's own is 1 while this scene shows
+    const k = Math.min(1, Math.sqrt(pixelCap / (viewW * dpr * viewH * dpr))) * autoScale;
+    stack.resize(viewW * dpr * k, viewH * dpr * k);
+  }
+  // The canvas itself is the picture's size while this scene shows, and the browser scales it to
+  // the window. A canvas the window's size (times the display's scaling, with the antialiasing a
+  // project has no use for) is a cost every frame that no setting here could lower: on a 150%
+  // display a 1920x1080 window is 2880x1620 of it.
+  function fitCanvas() {
+    const [width, height] = stack.size();
+    if (renderer.domElement.width !== width || renderer.domElement.height !== height) renderer.setDrawingBufferSize(width, height, 1);
+  }
+  info.setAside = (on) => { pixelCap = on ? Math.min(maxPixels, 360 ** 2 * 16 / 9) : maxPixels; fit(); };
   return {
-    resize(w, h) {
-      viewW = w; viewH = h;
-      const dpr = renderer.getPixelRatio();
-      const k = Math.min(1, Math.sqrt(maxPixels / (w * dpr * h * dpr))) * autoScale;
-      stack.resize(w * dpr * k, h * dpr * k);
-    },
+    resize(w, h) { viewW = w; viewH = h; fit(); },
     render(shown, ctx, router) {
       if (!stack.ready || lost) { renderer.setRenderTarget(null); renderer.setClearColor(0x05070a); renderer.clear(); return; }
+      fitCanvas();
       // Frames are flowing: the project is safe to start again next time. Then take stock once.
       if (++frames === 3) localStorage.removeItem(GUARD);
       if (frames === 20) check();

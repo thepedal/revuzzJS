@@ -55,6 +55,6 @@ export function cleanConfig(c) {
 // The geometry's size changes the look, so the preview takes the output window's; holding the frame
 // rate and the rate itself are the output window's own.
 const geo = (c) => (c.output.geo ? `&geo=${c.output.geo}` : '');
-export const controlUrl = (c) => `http://localhost:${c.httpPort}/?ui=dock${c.preview === 'light' ? '&res=540&fps=30' : ''}${geo(c)}`;
+export const controlUrl = (c) => `http://localhost:${c.httpPort}/?ui=dock${c.preview === 'light' ? '&res=540&fps=30&aside=1' : ''}${geo(c)}`;
 export const outputUrl = (c) => `http://localhost:${c.httpPort}/?follow=1&panel=0${c.output.res ? `&res=${c.output.res}` : ''}` +
   `${c.output.auto ? '&auto=1' : ''}${c.output.fps ? `&fps=${c.output.fps}` : ''}${geo(c)}`;
