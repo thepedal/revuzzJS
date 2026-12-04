@@ -33,3 +33,9 @@ test('holding the frame rate, the frame-rate cap and the geometry detail reach t
   assert.equal(bad.preview, 'light');
   assert.deepEqual([bad.output.fps, bad.output.geo, bad.output.auto], ['', '', true]);
 });
+
+test('not waiting for the display is off unless it is switched on', () => {
+  assert.equal(cleanConfig({}).freePresent, false);
+  assert.equal(cleanConfig({ freePresent: 'yes' }).freePresent, false);
+  assert.equal(cleanConfig({ freePresent: true }).freePresent, true);
+});

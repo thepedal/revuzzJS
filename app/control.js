@@ -57,7 +57,8 @@ function render() {
   renderGuide();
 
   $('angle').value = c.angle;
-  $('angleNote').hidden = c.angle === st.angleNow;
+  $('freePresent').checked = c.freePresent;
+  $('angleNote').hidden = c.angle === st.angleNow && c.freePresent === st.freePresentNow;
   $('version').textContent = `ReVuzzJS ${st.version}`;
 
   // While the bridge runs the main process lays the page over <main>; the start card is underneath.
@@ -202,6 +203,7 @@ $('onTop').onchange = (e) => set({ output: { onTop: e.target.checked } });
 $('autoOpen').onchange = (e) => set({ output: { autoOpen: e.target.checked } });
 
 $('angle').onchange = (e) => set({ angle: e.target.value });
+$('freePresent').onchange = (e) => set({ freePresent: e.target.checked });
 $('relaunch').onclick = () => api.request('relaunch');
 $('reloadPanels').onclick = () => api.request('reload-panels');
 $('devtools').onclick = () => api.request('devtools');

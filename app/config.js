@@ -13,6 +13,7 @@ export const DEFAULT_CONFIG = {
   autostart: true,
   guide: true,          // show "Getting started" in the control window
   angle: 'default',
+  freePresent: false,     // frames are handed to Windows without waiting for the display (see app/main.js)
   output: { display: 0, size: '1280x720', fullscreen: false, onTop: false, res: '', autoOpen: false, auto: false, fps: '', geo: '' },
   preview: 'light',
   project: '',          // the .revuzz file that is open, if it was opened from disk
@@ -34,6 +35,7 @@ export function cleanConfig(c) {
     autostart: typeof c?.autostart === 'boolean' ? c.autostart : d.autostart,
     guide: typeof c?.guide === 'boolean' ? c.guide : d.guide,
     angle: pick(c?.angle, ANGLES, d.angle),
+    freePresent: typeof c?.freePresent === 'boolean' ? c.freePresent : d.freePresent,
     output: {
       display: Number.isFinite(Number(o.display)) ? Number(o.display) : d.output.display,
       size: pick(o.size, SIZES, d.output.size),

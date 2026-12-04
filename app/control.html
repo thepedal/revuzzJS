@@ -126,6 +126,7 @@
         <option value="gl">OpenGL</option><option value="vulkan">Vulkan</option>
       </select>
     </div>
+    <label class="check" title="With the control window and the output window both showing, each frame of the control window can make the output window miss one. This stops the app waiting for the display when it hands a frame over. Try it if the output window only reaches its frame rate with the control window minimised. It can show a tear line in a fullscreen output window: untick it if it does. Applies after a restart."><input type="checkbox" id="freePresent"> don't wait for the display (experimental)</label>
     <div id="angleNote" class="warn" hidden>Applies after a restart. <button id="relaunch">restart now</button></div>
     <div class="line">
       <button id="reloadPanels" title="Load the panels again">reload panels</button>

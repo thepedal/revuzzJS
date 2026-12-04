@@ -45,6 +45,13 @@ function saveConfig() {
 // Graphics backend, for machines where a heavy project stalls the GPU process under Direct3D.
 // Has to be set before the app is ready, so a change applies from the next launch.
 if (config.angle !== 'default') app.commandLine.appendSwitch('use-angle', config.angle);
+// Every window's frames are handed to Windows by one thread of the graphics process, and by default
+// each hand-over waits for the display. With the control window and the output window both showing,
+// a frame of the control window makes the output window miss one or two of its own (measured: 15 ms
+// in Present for each of 277 frames in 5 seconds). This switch stops the wait. Frames are still
+// started on the display's tick. The price can be a tear line in a fullscreen output window, which
+// is why it is a setting.
+if (config.freePresent) app.commandLine.appendSwitch('disable-gpu-vsync');
 // The output window keeps drawing while it is covered or on another monitor.
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
@@ -88,6 +95,7 @@ function state() {
     project: { name: project.name, path: project.path, dirty: project.dirty },
     link: linkState,
     version: app.getVersion() + (BUILD ? ` (${BUILD})` : ''), angleNow: app.commandLine.getSwitchValue('use-angle') || 'default',
+    freePresentNow: app.commandLine.hasSwitch('disable-gpu-vsync'),
   };
 }
 const push = () => control?.webContents.send('state', state());
