@@ -147,6 +147,7 @@ export const info = {
   retry: blocked ? () => { localStorage.removeItem(GUARD); location.reload(); } : null,
   diag: [],                                    // what the renderer measured (stack.probe)
   views: [], setView() {},                     // look at one layer's output or the G-buffer
+  setTimer() {}, timings: () => null,          // the readout: GPU time per layer (stack.timings)
   check() {},                                  // measure again
   skipped: project.skipped.map((s) => `${s.name}: ${s.reason}`),
   notes: project.notes,
@@ -204,7 +205,8 @@ export function create(renderer) {
       text: summary + (r.nan ? ' · picture has NaNs, see why?' : r.black ? ' · but the picture is black, see why?' : ''),
     });
   }
-  Object.assign(info, { views: stack.views, setView: (i) => stack.setView(i), check });
+  Object.assign(info, { views: stack.views, setView: (i) => stack.setView(i), check,
+    setTimer: (t) => stack.setTimer(t), timings: () => stack.timings() });
   const byName = Object.fromEntries(stack.layers.map((l) => [l.name, l]));
   const lfo = new Waveforms();
   const clock = new SongClock();

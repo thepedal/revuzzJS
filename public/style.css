@@ -9,6 +9,11 @@ header { display: flex; justify-content: space-between; align-items: center; gap
 #scene { width: auto; }
 .ok { color: #7fd38a; } .bad { color: #e07a6a; } .warn { color: #e0c06a; }
 #song { color: #8a93a5; margin-bottom: 6px; }
+/* The performance readout (perf.js): a line or two in the panel, and a list over the picture when the panel is hidden. */
+#perf { color: #8a93a5; margin-bottom: 6px; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+#perf .slow, #perfHud .slow { color: #e0c06a; }
+#perfHud { position: fixed; left: 10px; top: 10px; z-index: 15; margin: 0; padding: 5px 8px; font: inherit; color: #cdd3de;
+  background: rgba(11, 13, 18, 0.72); border-radius: 4px; pointer-events: none; }
 table { width: 100%; border-collapse: collapse; }
 td { padding: 2px 3px; vertical-align: middle; }
 tr.sel td:first-child { color: #ffd873; }
@@ -88,6 +93,7 @@ body.dock #sceneInfoCheck { margin-top: 4px; }
 body.dock #sceneInfo { margin-bottom: 0; }
 body.dock #sceneInfo ul { max-height: 190px; overflow-y: auto; }
 body.dock #song { margin-bottom: 4px; }
+body.dock #perf { margin-bottom: 4px; }
 /* Under the preview the routing table has the width: longer names, bars and source menus. */
 body.dock #paneRouting td.name { width: 190px; max-width: 260px; }
 body.dock #paneRouting .bar { width: 100%; min-width: 120px; }
