@@ -179,3 +179,15 @@ test('another window that takes most of the card: several steps before frames fi
   const r = run(g, 30, 14, { other: 11 });
   assert.ok(r.gpu + 11 <= 1000 / 60 * 1.01 && r.scale < 0.7, `scale ${r.scale.toFixed(2)}`);
 });
+
+test('frames that are late only now and then, whatever is drawn: it does not end up parked at the floor', () => {
+  const g = new DetailGovernor({ budget: 1000 / 60 });
+  let now = 0, n = 0, scale = 1, least = 1;
+  const second = (late) => { for (let i = 0; i < 55; i++) { now += late ? 19.6 : 18.2; scale = g.sample(now, 5.5 * scale * scale, late ? 19.6 : 18.2); least = Math.min(least, scale); } };
+  for (; n < 120; n++) second(n % 3 !== 0);                   // two seconds in three are late
+  assert.equal(scale, 1);
+  assert.ok(least >= 0.35);
+  let moved = 0; const was = scale;
+  for (n = 0; n < 20; n++) { second(n % 3 !== 0); if (scale !== was) moved++; }
+  assert.equal(moved, 0);
+});

@@ -160,16 +160,16 @@ export class DetailGovernor {
     const load = gpu === undefined ? undefined : gpu / this.budget;
     if (load > 0.9) next = this.scale * Math.max(0.7, Math.sqrt(0.8 / load));
     else if (late && now < this.deafUntil) { /* not the detail's doing: see below */ }
-    else if (late && this.lateFrom && this.scale <= 0.55 * this.lateFrom.scale && frame > 0.9 * this.lateFrom.frame) {
+    else if (late && this.lateFrom && (this.scale <= 0.55 * this.lateFrom.scale || this.scale === this.min) && frame > 0.9 * this.lateFrom.frame) {
       // Under a third of the pixels and frames are as late as before (with vsync a frame is late or it
-      // isn't, so a little less detail may show nothing): the picture's size isn't what holds them
+      // isn't, so a little less detail may show nothing), or at the floor and still late: the picture's size isn't what holds them
       // up (the display, the window manager, another program). Back to where it was, and lateness
       // is left alone for a while, longer each time.
       next = this.lateFrom.scale; this.lateFrom = null;
       this.deafUntil = now + this.lateOff; this.lateOff = Math.min(600000, this.lateOff * 2);
-      this.nextProbe = null;
+      this.nextProbe = null; this.probedFrom = null;
     } else if (late) {
-      this.lateFrom ??= { scale: this.scale, frame };
+      if (!this.lateFrom || this.scale > this.lateFrom.scale) this.lateFrom = { scale: this.scale, frame };
       // Late with no GPU time to go by, or with a GPU time that fits: the card is busy with something
       // this page can't see (another window's picture). Late right after a step up: that step was
       // too much, so wait twice as long before the next.
@@ -187,7 +187,8 @@ export class DetailGovernor {
         }
       }
     }
-    if (!late) this.lateFrom = null;
+    // Frames that hover around late must not start the count again: forgotten once the detail is back.
+    if (!late && this.lateFrom && this.scale >= this.lateFrom.scale) this.lateFrom = null;
     next = Math.min(1, Math.max(this.min, next));
     // A change too small to be worth new buffers, unless it reaches one of the ends.
     if (next !== 1 && next !== this.min && Math.abs(next - this.scale) / this.scale < 0.04) { this.probedFrom = null; return this.scale; }
