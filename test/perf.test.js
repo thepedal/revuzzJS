@@ -201,3 +201,16 @@ test('a heavy project on a machine whose frames come late anyway: detail settles
   for (let i = 0; i < 600; i++) { const x = run(g, 1, 25, { stuck: 19.3, from: now }); now = x.now; if (x.scale < 0.5) low++; }
   assert.ok(low < 30, `${low} of 600 seconds below half detail`);
 });
+
+test('a card whose time does not go down with the pixels: back to the detail it had, not the floor', () => {
+  // The readings of the Windows test: 19 ms frames whatever is drawn, and a GPU time that stays near 11 ms.
+  const g = new DetailGovernor({ budget: 1000 / 60 });
+  let now = 0, scale = 1, low = 0;
+  for (let i = 0; i < 55 * 300; i++) {
+    now += 19.2;
+    scale = g.sample(now, 11 + 3 * scale, 19.2);
+    if (i > 55 * 20 && scale < 0.6) low++;
+  }
+  assert.ok(scale > 0.8, `scale ${scale.toFixed(2)}`);
+  assert.ok(low < 55 * 30, `${Math.round(low / 55)} of 280 seconds below 60%`);
+});
