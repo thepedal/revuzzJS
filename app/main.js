@@ -15,7 +15,7 @@
 //
 //   npm run app                        npm run app -- C:\songs\sprawl.revuzz
 
-import { app, BrowserWindow, WebContentsView, ipcMain, screen, shell, Menu, clipboard, dialog, session, desktopCapturer } from 'electron';
+import { app, BrowserWindow, WebContentsView, ipcMain, screen, shell, Menu, clipboard, dialog, session, desktopCapturer, contentTracing } from 'electron';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
@@ -622,8 +622,31 @@ function buildMenu() {
       { role: 'quit' },
     ] },
     { label: '&View', submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' },
-      { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
+      { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' },
+      { type: 'separator' }, { label: 'Record a &Performance Trace (5 seconds)', click: recordTrace }] },
   ]));
+}
+
+// View > Record a Performance Trace: five seconds of what the browser inside the app was doing (its
+// windows' frames, the graphics process, the display's ticks), saved as a file for whoever is
+// looking into missed frames. It holds timings and the app's own page addresses, nothing typed.
+let tracing = false;
+async function recordTrace() {
+  if (tracing) return;
+  tracing = true;
+  try {
+    await contentTracing.startRecording({
+      included_categories: ['gpu', 'viz', 'cc', 'benchmark', 'latency', 'latencyInfo', 'toplevel', 'ui', 'blink', 'rail',
+        'disabled-by-default-gpu.service', 'disabled-by-default-viz.framesink'],
+    });
+    log('recording a performance trace for 5 seconds…');
+    await new Promise((res) => setTimeout(res, 5000));
+    const file = path.join(app.getPath('temp'), `revuzzjs-trace-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+    await contentTracing.stopRecording(file);
+    log(`performance trace saved: ${file}`);
+    shell.showItemInFolder(file);
+  } catch (e) { log(`could not record a trace: ${e.message}`); }
+  tracing = false;
 }
 
 // A project file given to the program: ReVuzzJS.exe C:\songs\sprawl.revuzz
