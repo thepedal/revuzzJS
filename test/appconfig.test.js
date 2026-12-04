@@ -14,12 +14,22 @@ test('good settings are kept', () => {
   assert.equal(c.httpPort, 8081);
   assert.equal(c.autostart, false);
   assert.equal(c.angle, 'gl');
-  assert.deepEqual(c.output, { display: 42, size: '1920x1080', fullscreen: true, onTop: false, res: '360', autoOpen: true });
+  assert.deepEqual(c.output, { display: 42, size: '1920x1080', fullscreen: true, onTop: false, res: '360', autoOpen: true, auto: false, fps: '', geo: '' });
 });
 
 test('window URLs', () => {
   const c = cleanConfig({ httpPort: 8081, output: { res: '540' } });
-  assert.equal(controlUrl(c), 'http://localhost:8081/?ui=dock');
+  assert.equal(controlUrl(c), 'http://localhost:8081/?ui=dock&res=540&fps=30');             // the light preview
+  assert.equal(controlUrl(cleanConfig({ preview: 'full' })), 'http://localhost:8080/?ui=dock');
   assert.equal(outputUrl(c), 'http://localhost:8081/?follow=1&panel=0&res=540');
   assert.equal(outputUrl(cleanConfig(null)), 'http://localhost:8080/?follow=1&panel=0');
+});
+
+test('holding the frame rate, the frame-rate cap and the geometry detail reach the windows that use them', () => {
+  const c = cleanConfig({ preview: 'full', output: { res: '1080', auto: true, fps: '30', geo: '50' } });
+  assert.equal(outputUrl(c), 'http://localhost:8080/?follow=1&panel=0&res=1080&auto=1&fps=30&geo=50');
+  assert.equal(controlUrl(c), 'http://localhost:8080/?ui=dock&geo=50');      // the preview takes the look, not the limits
+  const bad = cleanConfig({ preview: 'huge', output: { fps: '25', geo: '10', auto: 'yes' } });
+  assert.equal(bad.preview, 'light');
+  assert.deepEqual([bad.output.fps, bad.output.geo, bad.output.auto], ['', '', true]);
 });

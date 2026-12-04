@@ -229,7 +229,7 @@ function showPanels({ reload = false } = {}) {
     control.contentView.addChildView(panels);
   }
   const url = panels.webContents.getURL();
-  if (reload || !url.startsWith(controlUrl(config))) panels.webContents.loadURL(controlUrl(config));
+  if (reload || url.split('#')[0] !== controlUrl(config)) panels.webContents.loadURL(controlUrl(config));
   placePanels();
   panels.setVisible(true);
 }
@@ -638,7 +638,7 @@ const handlers = {
     saveConfig();
     if (output) {
       if (before.output.onTop !== config.output.onTop) output.setAlwaysOnTop(config.output.onTop);
-      if (before.output.res !== config.output.res && bridge?.running) output.loadURL(outputUrl(config));
+      if (outputUrl(before) !== outputUrl(config) && bridge?.running) output.loadURL(outputUrl(config));
       if (before.output.size !== config.output.size && !output.isFullScreen()) {
         const [w, h] = config.output.size.split('x').map(Number);
         output.setContentSize(w, h);
@@ -655,6 +655,7 @@ const handlers = {
         }
       }
     }
+    if (controlUrl(before) !== controlUrl(config)) showPanels();       // the preview's detail, or the geometry's
     push();
   },
   'output-open': () => openOutput(),

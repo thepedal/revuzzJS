@@ -48,7 +48,8 @@ function render() {
   $('outToggle').disabled = !on && !st.output.open;
   $('display').replaceChildren(...st.displays.map((d) => new Option(d.label, d.id)));
   $('display').value = st.displays.some((d) => d.id === o.display) ? o.display : st.displays[0]?.id;
-  $('size').value = o.size; $('res').value = o.res;
+  $('size').value = o.size; $('res').value = o.res; $('geo').value = o.geo; $('fps').value = o.fps;
+  $('previewMode').value = c.preview; $('auto').checked = o.auto;
   $('fullscreen').checked = st.output.open ? st.output.fullscreen : o.fullscreen;
   $('onTop').checked = o.onTop; $('autoOpen').checked = o.autoOpen;
 
@@ -150,6 +151,10 @@ $('outToggle').onclick = () => api.request(st.output.open ? 'output-close' : 'ou
 $('display').onchange = (e) => set({ output: { display: Number(e.target.value) } });
 $('size').onchange = (e) => set({ output: { size: e.target.value } });
 $('res').onchange = (e) => set({ output: { res: e.target.value } });
+$('geo').onchange = (e) => set({ output: { geo: e.target.value } });
+$('fps').onchange = (e) => set({ output: { fps: e.target.value } });
+$('auto').onchange = (e) => set({ output: { auto: e.target.checked } });
+$('previewMode').onchange = (e) => set({ preview: e.target.value });
 $('fullscreen').onchange = (e) => api.request('output-fullscreen', e.target.checked);
 $('onTop').onchange = (e) => set({ output: { onTop: e.target.checked } });
 $('autoOpen').onchange = (e) => set({ output: { autoOpen: e.target.checked } });

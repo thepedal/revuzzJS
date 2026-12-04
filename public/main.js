@@ -640,7 +640,7 @@ if (perfChannel) perfChannel.onmessage = (e) => {
   if (OUTPUT && m?.want) wantedAt = performance.now();        // the control window is looking
   else if (DOCK && m?.report) outReport = { ...m.report, at: performance.now() };
 };
-const timing = () => perfOn || performance.now() - wantedAt < 5000;
+const timing = () => perfOn || !!cur.mod.info?.wantsTimer || performance.now() - wantedAt < 5000;
 function setPerf(on) {
   perfOn = on;
   if (!FOLLOW) localStorage.setItem(PERF_STORE, on ? '1' : '0');   // the output window's is for now only: OBS is looking at it
@@ -653,9 +653,13 @@ function perfReport() {
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   return { frame: frames.read(), scene: cur.id,
     gpu: t ? t.total : gpuTimer?.ms('frame'), width: t?.width ?? size.x, height: t?.height ?? size.y,
+    geometry: t?.geometry ?? null, auto: t?.auto ?? null,
     layers: t ? t.layers.map((l) => ({ name: l.name, ms: l.ms })) : null };
 }
-const gpuText = (r) => (r.gpu === undefined ? '' : ` · GPU ${msText(r.gpu)}`) + ` at ${r.width}×${r.height}`;
+// "GPU 9.8 ms at 1280×720", with "auto 70%" while the detail is being held down and the geometry's own size if it has one.
+const gpuText = (r) => (r.gpu === undefined ? '' : ` · GPU ${msText(r.gpu)}`) + ` at ${r.width}×${r.height}`
+  + (r.auto !== null && r.auto !== undefined && r.auto < 1 ? ` (auto ${Math.round(r.auto * 100)}%)` : '')
+  + (r.geometry ? `, geometry ${r.geometry[0]}×${r.geometry[1]}` : '');
 const lineOf = (r) => frameText(r.frame) + (r.frame.fps ? gpuText(r) : '');
 // Slow: frames are being missed, or the graphics card needs most of a frame's time.
 const isSlow = (r) => r.frame.dropped > 2 || (r.gpu !== undefined && r.frame.refresh > 0 && r.gpu > 0.8 * r.frame.refresh);
@@ -696,8 +700,16 @@ setScene(SCENES.indexOf(cur));
 resize();
 const t0 = performance.now();
 let last = t0, panelTick = 0;
+// ?fps=30 (or any rate below the display's): draw at most that many frames a second. The display
+// still calls 60 or 144 times; the calls that come too soon are passed over.
+const FPS_CAP = Number(QUERY.get('fps')) > 0 ? Math.min(240, Number(QUERY.get('fps'))) : 0;
+let due = 0;                                                  // when the next frame may be drawn
 renderer.setAnimationLoop(() => {
   const now = performance.now();
+  if (FPS_CAP) {
+    if (now < due - 3) { watch?.tick(); return; }             // 3 ms: a display's frames don't arrive to the millisecond
+    due = now - due > 2000 / FPS_CAP ? now + 1000 / FPS_CAP : due + 1000 / FPS_CAP;   // keep the beat, unless it was lost
+  }
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   watch?.tick();                                              // the datagrams whose moment in the sound has come

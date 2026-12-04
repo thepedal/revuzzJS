@@ -92,7 +92,20 @@
         <option value="">720p (default)</option><option value="360">360p (lightest)</option><option value="540">540p</option>
         <option value="1080">1080p (heavy)</option><option value="full">full window (heaviest)</option>
       </select>
+      <label for="geo" title="The size the geometry layers of a 3D project are drawn at, as a share of the project detail. They are usually what a frame costs; lights, text and effects keep the full detail. Edges of shapes get coarser.">Geometry detail</label>
+      <select id="geo">
+        <option value="">same as the project</option><option value="75">75% (lighter)</option><option value="50">50% (lightest)</option>
+      </select>
+      <label for="fps" title="The most frames a second the output window draws. 30 halves the work on a 60 Hz display.">Frame rate</label>
+      <select id="fps">
+        <option value="">the display's</option><option value="60">60 at most</option><option value="30">30 at most</option>
+      </select>
+      <label for="previewMode" title="The preview in this window. Light leaves more of the graphics card to the output window.">Preview</label>
+      <select id="previewMode">
+        <option value="light">light (540p, 30 fps)</option><option value="full">full (as the page draws)</option>
+      </select>
     </div>
+    <label class="check" title="When frames would come late, a ReVuzz project is drawn with fewer pixels, down to about a third of each side, and with more again when there is room. The readout shows the size in use."><input type="checkbox" id="auto"> lower the detail to hold the frame rate</label>
     <label class="check"><input type="checkbox" id="fullscreen"> fullscreen on that monitor <kbd>F11</kbd></label>
     <label class="check"><input type="checkbox" id="onTop"> keep on top</label>
     <label class="check"><input type="checkbox" id="autoOpen"> open it when the app opens</label>

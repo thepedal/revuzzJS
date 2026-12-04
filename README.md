@@ -136,7 +136,11 @@ in `package.json` publishes them as a new release.
   made by hand shows here too.
 - **Output window**: only the picture, titled `ReVuzzJS Output` for an OBS Window Capture. Pick the
   monitor, the window size, fullscreen (`F11`, `Esc` leaves), and how much detail a ReVuzz project is
-  drawn with. It follows the scene, routing, presets and project chosen in the control window, and
+  drawn with: **Project detail** for the whole picture, **Geometry detail** for a 3D project's
+  geometry layers alone, **Frame rate** for a limit of 60 or 30, and **lower the detail to hold the
+  frame rate** to have the app pick the detail itself (see [ReVuzz projects](#revuzz-projects)).
+  **Preview** is for this window's own preview: light (540p, 30 frames a second, the default) leaves
+  more of the graphics card to the output window. It follows the scene, routing, presets and project chosen in the control window, and
   keeps drawing while it is covered.
 - **Project and scene**, **Layers and parameters**, **Presets**, **Sources**: the page's panel, laid
   out as panes around a preview. Everything works as in the browser, including dropping a `.revuzz`
@@ -410,6 +414,15 @@ Starting a project:
   raymarchers can take several seconds each on Windows.
 - The picture is drawn at 1280×720's worth of pixels and scaled to the window. `?res=1080` (a height)
   or `?res=full` changes that, e.g. `http://localhost:8080/?res=1080#revuzz`.
+- `?auto=1` holds the frame rate: while frames would come late the project is drawn with fewer
+  pixels (down to about a third of each side), and with more again when there is room. It goes by
+  the graphics card's own times where the browser gives them, and by late frames where it doesn't.
+  The readout (`I`) shows the size in use. A layer with feedback starts its trails afresh when the
+  size changes.
+- `?geo=50` (or 75) draws the geometry layers at that percentage of the picture's size. In a 3D
+  project the raymarched geometry is usually most of a frame; lights, text and effects keep the
+  full detail, and the edges of shapes get coarser.
+- `?fps=30` draws at most that many frames a second, in any scene.
 - If a project doesn't finish starting (the tab froze or was killed), it's put on hold on the next
   visit, with a "try again" button, so the other scenes stay reachable.
 - A second after the first frames the renderer measures every layer's output. "why?" lists the result:

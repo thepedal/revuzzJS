@@ -124,3 +124,56 @@ export function frameText(r) {
     (r.dropped ? ` · ${r.dropped} missed` : '');
 }
 export const msText = (ms) => (ms === undefined || ms === null ? '' : ms >= 10 ? `${ms.toFixed(0)} ms` : `${ms.toFixed(1)} ms`);
+
+// Holding the frame rate by drawing fewer pixels. Every frame it is told how the last one went, and
+// it answers with the scale to draw at: 1 is the detail asked for, less is each side that much shorter.
+//
+//   const governor = new DetailGovernor({ budget: 1000 / 60 });
+//   const scale = governor.sample(now, gpuMs, frameMs);   // gpuMs: undefined where there is no GPU timer
+//
+// With GPU times it knows how much room there is, and goes straight to the scale that should fill
+// most of a frame's time (cost goes with the pixel count, the square of the scale). Without them it
+// only sees frames arriving late, so it steps down while they are, and now and then tries a step back
+// up, waiting longer each time that turns out to be too much.
+export class DetailGovernor {
+  constructor({ budget = 1000 / 60, min = 0.35, every = 1000, settle = 700 } = {}) {
+    Object.assign(this, { budget, min, every, settle });
+    this.scale = 1;
+    this.since = null; this.n = 0; this.gpuSum = 0; this.gpuN = 0; this.frameSum = 0;
+    this.quietUntil = 0;                 // readings before this are from before the last change
+    this.probeWait = 4000; this.nextProbe = null; this.probedFrom = null;
+  }
+
+  sample(now, gpuMs, frameMs) {
+    if (now < this.quietUntil) { this.since = null; return this.scale; }
+    if (this.since === null) { this.since = now; this.n = this.gpuSum = this.gpuN = this.frameSum = 0; }
+    this.n++; this.frameSum += frameMs;
+    if (gpuMs !== undefined) { this.gpuSum += gpuMs; this.gpuN++; }
+    if (now - this.since < this.every || this.n < 5) return this.scale;
+    const gpu = this.gpuN ? this.gpuSum / this.gpuN : undefined, frame = this.frameSum / this.n;
+    this.since = null;
+    let next = this.scale;
+    if (gpu !== undefined) {
+      const load = gpu / this.budget;
+      if (load > 0.9) next = this.scale * Math.max(0.7, Math.sqrt(0.8 / load));
+      else if (load < 0.55 && this.scale < 1) next = this.scale * Math.min(1.2, Math.sqrt(0.75 / load));
+    } else {
+      const late = frame > 1.12 * this.budget, probed = this.probedFrom;
+      this.probedFrom = null;
+      if (late) {
+        // Late right after a step up: that step was too much, so wait twice as long before the next.
+        if (probed !== null) { next = probed; this.probeWait = Math.min(60000, this.probeWait * 2); }
+        else next = this.scale * 0.85;
+        this.nextProbe = now + this.probeWait;
+      } else if (this.scale < 1) {
+        this.nextProbe ??= now + this.probeWait;
+        if (now >= this.nextProbe) { this.probedFrom = this.scale; next = this.scale * 1.1; this.nextProbe = now + this.probeWait; }
+      }
+    }
+    next = Math.min(1, Math.max(this.min, next));
+    // A change too small to be worth new buffers, unless it reaches one of the ends.
+    if (next !== 1 && next !== this.min && Math.abs(next - this.scale) / this.scale < 0.04) { this.probedFrom = null; return this.scale; }
+    if (next !== this.scale) { this.scale = next; this.quietUntil = now + this.settle; }
+    return this.scale;
+  }
+}

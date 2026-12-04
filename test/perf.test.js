@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FrameStats, createGpuTimer, frameText, msText } from '../public/perf.js';
+import { FrameStats, createGpuTimer, frameText, msText, DetailGovernor } from '../public/perf.js';
 
 test('steady frames: the rate, and none missed', () => {
   const f = new FrameStats();
@@ -98,4 +98,58 @@ test('times read short', () => {
   assert.equal(msText(3.14159), '3.1 ms');
   assert.equal(msText(12.6), '13 ms');
   assert.equal(msText(undefined), '');
+});
+
+// Run a governor against a pretend GPU whose time goes with the pixel count: `full` ms at scale 1.
+function run(governor, seconds, full, { timer = true, fps = 60, from = 0 } = {}) {
+  const budget = 1000 / fps;
+  let now = from, scale = governor.scale, changes = 0;
+  while (now < from + seconds * 1000) {
+    const gpu = full * scale * scale;
+    const frame = Math.max(1, Math.ceil(gpu / budget - 1e-9)) * budget;      // vsync: late frames wait for the next refresh
+    now += frame;
+    const next = governor.sample(now, timer ? gpu : undefined, frame);
+    if (next !== scale) { changes++; scale = next; }
+  }
+  return { scale, changes, now, gpu: full * scale * scale };
+}
+
+test('with GPU times: detail drops until a frame fits, and stays there', () => {
+  const g = new DetailGovernor({ budget: 1000 / 60 });
+  const r = run(g, 20, 23);                                   // 23 ms at full detail, as a heavy ground layer
+  assert.ok(r.gpu < 0.9 * 1000 / 60 && r.gpu > 0.55 * 1000 / 60, `GPU ${r.gpu.toFixed(1)} ms`);
+  assert.ok(r.scale < 1 && r.scale > 0.7);
+  assert.ok(r.changes <= 3, `${r.changes} changes`);
+  const later = run(g, 20, 23, { from: r.now });
+  assert.equal(later.changes, 0);
+});
+
+test('with GPU times: detail comes back when the load goes away, and a light project is left alone', () => {
+  const g = new DetailGovernor({ budget: 1000 / 60 });
+  const heavy = run(g, 10, 60);
+  assert.ok(heavy.scale < 0.6);
+  const light = run(g, 20, 6, { from: heavy.now });
+  assert.equal(light.scale, 1);
+  assert.equal(run(new DetailGovernor(), 10, 8).changes, 0);
+});
+
+test('it never goes below its floor', () => {
+  const g = new DetailGovernor({ budget: 1000 / 60, min: 0.35 });
+  assert.equal(run(g, 30, 2000).scale, 0.35);
+});
+
+test('without GPU times: steps down while frames are late, then tries going back up less and less often', () => {
+  const g = new DetailGovernor({ budget: 1000 / 60 });
+  const r = run(g, 20, 23, { timer: false });
+  assert.ok(r.gpu <= 1000 / 60 * 1.01, `GPU ${r.gpu.toFixed(1)} ms`);
+  assert.ok(r.scale < 1);
+  const early = run(g, 60, 23, { timer: false, from: r.now });
+  const late = run(g, 60, 23, { timer: false, from: early.now });
+  assert.ok(late.changes < early.changes || late.changes <= 2, `${early.changes} then ${late.changes}`);
+  assert.equal(run(g, 200, 5, { timer: false, from: late.now }).scale, 1);       // and all the way up once it is light
+});
+
+test('a frame-rate cap is the budget', () => {
+  const g = new DetailGovernor({ budget: 1000 / 30 });
+  assert.equal(run(g, 10, 23, { fps: 30 }).scale, 1);          // 23 ms fits in a 30 fps frame
 });

@@ -18,6 +18,7 @@ import { simSupport } from '../revuzz/sim.js';
 import { loadTexture, loadFontBytes, dataTexture } from '../revuzz/media.js';
 import { loadFont, bakeText, SYSTEM_FONT } from '../revuzz/text.js';
 import { SongClock } from '../revuzz/rigs.js';
+import { DetailGovernor } from '../perf.js';
 import { AutomationEngine } from '../revuzz/automation.js';
 import { MappingEngine, Waveforms, sources, ENABLE_PARAM, colorComponent, withComponent } from '../revuzz/mapping.js';
 
@@ -128,6 +129,15 @@ addEventListener('pagehide', () => localStorage.removeItem(GUARD));
 // Raymarched layers cost per pixel, and the picture is scaled up to the window.
 const resArg = new URLSearchParams(location.search).get('res');
 const maxPixels = resArg === 'full' ? Infinity : (Number(resArg) > 0 ? Number(resArg) : 720) ** 2 * 16 / 9;
+// ?auto=1   draw fewer pixels than that while frames would otherwise come late, and go back up when
+//           there is room (DetailGovernor). ?fps=30 or 60 is the rate it holds; without one, 60.
+// ?geo=50   draw the geometry layers (the G-buffer) at that percentage of the picture's size. The
+//           raymarchers are usually what a frame costs; lights and effects stay at the picture's size.
+const pageArgs = new URLSearchParams(location.search);
+const AUTO = pageArgs.get('auto') === '1';
+const fpsArg = Number(pageArgs.get('fps'));
+const geoArg = Number(pageArgs.get('geo'));
+const geometryScale = geoArg >= 25 && geoArg < 100 ? geoArg / 100 : 1;
 
 let project;
 try { project = await load(); } catch (e) {
@@ -148,6 +158,7 @@ export const info = {
   diag: [],                                    // what the renderer measured (stack.probe)
   views: [], setView() {},                     // look at one layer's output or the G-buffer
   setTimer() {}, timings: () => null,          // the readout: GPU time per layer (stack.timings)
+  wantsTimer: AUTO,                            // holding the frame rate works best from the GPU's own times
   check() {},                                  // measure again
   skipped: project.skipped.map((s) => `${s.name}: ${s.reason}`),
   notes: project.notes,
@@ -191,7 +202,9 @@ export function create(renderer) {
     return { resize() {}, render() { renderer.setRenderTarget(null); renderer.setClearColor(0x200000); renderer.clear(); }, dispose() {} };
   }
   localStorage.setItem(GUARD, project.name);
-  const stack = createStack(renderer, project.layers, project.sources);
+  const stack = createStack(renderer, project.layers, project.sources, { geometryScale });
+  const governor = AUTO ? new DetailGovernor({ budget: 1000 / (fpsArg > 0 ? fpsArg : 60) }) : null;
+  let viewW = 2, viewH = 2, autoScale = 1, viewing = -1, measured = 0;
   let frames = 0, lost = false;
   stack.prepare((done, of, name) => tell({ text: done < of ? `${project.name}: compiling shaders ${done + 1} of ${of} (${name})…` : summary }));
   renderer.domElement.addEventListener('webglcontextlost', () => {
@@ -205,8 +218,8 @@ export function create(renderer) {
       text: summary + (r.nan ? ' · picture has NaNs, see why?' : r.black ? ' · but the picture is black, see why?' : ''),
     });
   }
-  Object.assign(info, { views: stack.views, setView: (i) => stack.setView(i), check,
-    setTimer: (t) => stack.setTimer(t), timings: () => stack.timings() });
+  Object.assign(info, { views: stack.views, setView: (i) => { viewing = i; stack.setView(i); }, check,
+    setTimer: (t) => stack.setTimer(t), timings: () => ({ ...stack.timings(), auto: governor ? autoScale : null }) });
   const byName = Object.fromEntries(stack.layers.map((l) => [l.name, l]));
   const lfo = new Waveforms();
   const clock = new SongClock();
@@ -243,8 +256,9 @@ export function create(renderer) {
 
   return {
     resize(w, h) {
+      viewW = w; viewH = h;
       const dpr = renderer.getPixelRatio();
-      const k = Math.min(1, Math.sqrt(maxPixels / (w * dpr * h * dpr)));
+      const k = Math.min(1, Math.sqrt(maxPixels / (w * dpr * h * dpr))) * autoScale;
       stack.resize(w * dpr * k, h * dpr * k);
     },
     render(shown, ctx, router) {
@@ -277,6 +291,11 @@ export function create(renderer) {
       }
       for (const m of media) m.update?.(ctx.time);          // animated .gif / .webp inputs step by the clock
       stack.render({ time: ctx.time, beat: clock.beats, bar: clock.bars });
+      // Holding the frame rate: only on the finished picture, which is what the times are of.
+      if (governor && viewing < 0 && frames > 20) {
+        const next = governor.sample(performance.now(), stack.timings().total, ctx.dt * 1000);
+        if (next !== autoScale) { autoScale = next; this.resize(viewW, viewH); }
+      }
     },
     dispose() { stack.dispose(); for (const m of media) m.dispose?.(); },
   };
