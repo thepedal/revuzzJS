@@ -124,6 +124,7 @@ export function createStack(renderer, layers, sources) {
     console.error(`[revuzz] ${tag}: shader error\n${log}`);
   };
   let ready = false, view = null, probeNext = null;
+  let gpu = null;                         // the readout's GPU timer (perf.js), while someone is looking
 
   let w = 2, h = 2;
   let acc = [target(w, h), target(w, h)], scratch = target(w, h);
@@ -499,6 +500,19 @@ export function createStack(renderer, layers, sources) {
     problems,
     get ready() { return ready; },
     setView(i) { view = views[i] ?? null; },
+    // The readout (perf.js): time each layer's drawing on the graphics card with `timer`, or stop (null).
+    setTimer(timer) { gpu = timer ?? null; },
+    // What the timer has measured: the size drawn at, and milliseconds for each layer that draws, in
+    // the order of `views` (a layer that is off, or not measured yet, has none). A master light's time
+    // includes its shadow maps, a simulate layer's its agents' step.
+    timings() {
+      const parts = live.map((l, i) => ({ l, ms: gpu?.ms(`layer:${i}`) })).filter((x) => x.l.mat)
+        .map((x) => ({ name: x.l.name, kind: x.l.kind, ms: x.l.enabled ? x.ms : undefined }));
+      const present = gpu?.ms('present');
+      const known = parts.filter((x) => x.ms !== undefined);
+      return { width: w, height: h, layers: parts, present,
+        total: gpu && (known.length || present !== undefined) ? known.reduce((a, x) => a + x.ms, present ?? 0) : undefined };
+    },
     // Compile every shader before the first frame, one at a time, off the main thread where the
     // browser can (KHR_parallel_shader_compile). Big raymarchers take seconds to compile on Windows
     // (ANGLE turns them into HLSL), and compiling them inside the first frame freezes the tab.
@@ -593,6 +607,7 @@ export function createStack(renderer, layers, sources) {
         const u = l.uniforms;
         u.uPrevious.value = acc[0].texture;
         if (failed.has(l.name)) continue;
+        gpu?.begin(`layer:${index}`);                          // everything this layer draws, until the next one starts
         if (l.kind === 'projector') {
           if (!gbuffer) continue;                              // no deferred scene: nothing to project onto
           // A projector takes an aux buffer only while its source is Aux, so one on an image never
@@ -672,6 +687,7 @@ export function createStack(renderer, layers, sources) {
         if (view?.layer === l) { stopped = { tex: acc[0].texture, mode: 0 }; break; }
       }
       if (view && 'g' in view) stopped = { tex: gbuffer.textures[view.g], mode: view.g === 1 ? 1 : 2 };
+      gpu?.begin('present');
       if (stopped) {
         debugMat.uniforms.uTex.value = stopped.tex; debugMat.uniforms.uMode.value = stopped.mode;
         draw(debugMat, null);
@@ -679,6 +695,7 @@ export function createStack(renderer, layers, sources) {
         present.uniforms.uTex.value = acc[0].texture;
         draw(present, null);
       }
+      gpu?.end();
       if (probing) {
         const end = measure(acc[0].texture);
         probing({ lines: report, black: end.lit === 0 && end.nan === 0, nan: end.nan > 0 });
