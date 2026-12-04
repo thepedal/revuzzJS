@@ -635,6 +635,7 @@ const OUTPUT = QUERY.get('follow') === '1';                   // the desktop app
 const $perf = document.getElementById('perf'), $perfHud = document.getElementById('perfHud');
 const frames = new FrameStats();
 let perfOn = DOCK || (!FOLLOW && localStorage.getItem(PERF_STORE) === '1');
+let pageMs;                                                   // this page's own work for a frame (script and draw calls), smoothed
 let gpuTimer;                                                 // made when first needed; null: this browser has none
 let wantedAt = -Infinity, outReport = null;
 const perfChannel = (DOCK || OUTPUT) && typeof BroadcastChannel === 'function' ? new BroadcastChannel('revuzzjs.perf') : null;
@@ -666,7 +667,7 @@ function perfReport() {
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   return { frame: frames.read(), scene: cur.id,
     gpu: t ? t.total : gpuTimer?.ms('frame'), width: t?.width ?? size.x, height: t?.height ?? size.y,
-    geometry: t?.geometry ?? null, auto: t?.auto ?? null, aside,
+    geometry: t?.geometry ?? null, auto: t?.auto ?? null, aside, page: pageMs,
     layers: t ? t.layers.map((l) => ({ name: l.name, ms: l.ms })) : null };
 }
 // "GPU 9.8 ms at 1280×720", with "auto 70%" while the detail is being held down and the geometry's own size if it has one.
@@ -674,6 +675,9 @@ const gpuText = (r) => (r.gpu === undefined ? '' : ` · GPU ${msText(r.gpu)}`) +
   + (r.auto !== null && r.auto !== undefined && r.auto < 1 ? ` (auto ${Math.round(r.auto * 100)}%)` : '')
   + (r.geometry ? `, geometry ${r.geometry[0]}×${r.geometry[1]}` : '')
   + (r.aside ? ' (making room)' : '');
+// Where a slow window's time is not going: "page 0.8 ms · display 16.7 ms" under GPU times that fit
+// says the wait is for the display or the window manager, not for anything drawn here.
+const whereText = (r) => (isSlow(r) && r.page !== undefined ? `\n        page ${msText(r.page)} · display ${msText(r.frame.refresh)}` : '');
 const lineOf = (r) => frameText(r.frame) + (r.frame.fps ? gpuText(r) : '');
 // Slow: frames are being missed, or the graphics card needs most of a frame's time.
 const isSlow = (r) => r.frame.dropped > 2 || (r.gpu !== undefined && r.frame.refresh > 0 && r.gpu > 0.8 * r.frame.refresh);
@@ -689,7 +693,7 @@ function showPerf() {
   const lines = DOCK
     // Two short lines a window: the control window's column is narrow.
     ? [['preview', preview ? mine : null, 'off'], ['output ', out, 'window closed']].map(([name, r, none]) => ({ slow: !!r && isSlow(r),
-      text: `${name} ${r ? frameText(r.frame) + (r.frame.fps ? `\n        ${gpuText(r).replace(/^ (· )?/, '')}` : '') : none}` }))
+      text: `${name} ${r ? frameText(r.frame) + (r.frame.fps ? `\n        ${gpuText(r).replace(/^ (· )?/, '')}${whereText(r)}` : '') : none}` }))
     : [{ text: lineOf(mine), slow: isSlow(mine) }];
   // Layer times: the output window's where there is one (it is the picture that counts), else this page's.
   const from = out?.layers && out.scene === cur.id ? out : mine;
@@ -743,4 +747,6 @@ renderer.setAnimationLoop(() => {
     gpu?.poll();                                              // closes what is open, and takes in earlier frames' times
   }
   if ((panelTick = (panelTick + 1) % 3) === 0) updatePanel(shown);   // ~20 Hz is plenty for text
+  const took = performance.now() - now;
+  pageMs = pageMs === undefined ? took : pageMs + 0.1 * (took - pageMs);
 });

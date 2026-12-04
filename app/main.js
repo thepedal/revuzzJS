@@ -46,6 +46,10 @@ if (config.angle !== 'default') app.commandLine.appendSwitch('use-angle', config
 // The output window keeps drawing while it is covered or on another monitor.
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
+// Windows otherwise counts a window that another one covers as hidden, and its frames stop coming
+// at the display's rate: the output window is usually behind the control window, or captured by OBS.
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
 let control = null, panels = null, output = null, sender = null, bridge = null;
 let panelsRect = null;

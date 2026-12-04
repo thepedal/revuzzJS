@@ -101,13 +101,13 @@ test('times read short', () => {
 });
 
 // Run a governor against a pretend GPU whose time goes with the pixel count: `full` ms at scale 1.
-function run(governor, seconds, full, { timer = true, fps = 60, from = 0, other = 0 } = {}) {
+function run(governor, seconds, full, { timer = true, fps = 60, from = 0, other = 0, stuck = 0 } = {}) {
   const budget = 1000 / fps;
   let now = from, scale = governor.scale, changes = 0;
   while (now < from + seconds * 1000) {
     const gpu = full * scale * scale;
     // vsync: late frames wait for the next refresh. `other`: ms of the card's time that another window takes.
-    const frame = Math.max(1, Math.ceil((gpu + other) / budget - 1e-9)) * budget;
+    const frame = Math.max(stuck, Math.max(1, Math.ceil((gpu + other) / budget - 1e-9)) * budget);   // stuck: frames this late whatever is drawn
     now += frame;
     const next = governor.sample(now, timer ? gpu : undefined, frame);
     if (next !== scale) { changes++; scale = next; }
@@ -162,4 +162,20 @@ test('with GPU times that fit but late frames (another window on the card): deta
   assert.ok(r.scale < 1 && r.scale > 0.35);
   const free = run(g, 120, 14, { from: r.now });              // the other window goes away
   assert.equal(free.scale, 1);
+});
+
+test('late frames that less detail does not cure: it goes back to where it was and leaves them alone', () => {
+  for (const timer of [true, false]) {
+    const g = new DetailGovernor({ budget: 1000 / 60 });
+    const r = run(g, 20, 8, { stuck: 21, timer });
+    assert.equal(r.scale, 1, `timer ${timer}`);
+    assert.ok(r.changes <= 5, `${r.changes} changes`);
+    assert.equal(run(g, 8, 8, { stuck: 21, timer, from: r.now }).changes, 0);
+  }
+});
+
+test('another window that takes most of the card: several steps before frames fit, and it gets there', () => {
+  const g = new DetailGovernor({ budget: 1000 / 60 });
+  const r = run(g, 30, 14, { other: 11 });
+  assert.ok(r.gpu + 11 <= 1000 / 60 * 1.01 && r.scale < 0.7, `scale ${r.scale.toFixed(2)}`);
 });
