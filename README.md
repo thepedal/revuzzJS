@@ -115,6 +115,13 @@ request and every push to `main` also builds both on GitHub: open the run under 
 app** and download **ReVuzzJS-windows** from its Artifacts. A push to `main` that changes the version
 in `package.json` publishes them as a new release.
 
+- **Getting started**: the four things a moving picture needs, each ticked once it is in place: the
+  bridge listening, OSC arriving, a project open, the output window open. A step that is missing
+  says what to do about it, with the port ReBuzz should send to, or whether OSC came earlier and
+  has stopped. **Play test signal** sends the bridge what ReBuzz would (a 128 bpm beat, one tap
+  named `master`, the transport and two params, the same as `npm run fake`), so the app can be
+  tried, and a project routed, with no ReBuzz running. Stop it before ReBuzz plays. **hide** puts
+  the pane away; **View > Getting Started** brings it back.
 - **Project** and the **File** menu: open and save ReVuzz projects as files on disk. See
   [Project files](#project-files).
 - **Bridge**: Start/Stop, the OSC and page ports, packets per second, who is sending, and the page's
@@ -493,7 +500,8 @@ the top are dimmed when no `/rebuzz/song` data is arriving.
   timeline, the viewer's playback, and the sender page that captures and encodes the sound.
 - `public/vendor/opus-decoder.min.js`: [opus-decoder](https://github.com/eshaz/wasm-audio-decoders) 0.7.12
   (MIT; libopus, BSD), the viewer's Opus decoder.
-- `tools/fake-rebuzz.js`: test sender.
+- `lib/testsignal.js`: the stand-in for ReBuzz's OSC. `tools/fake-rebuzz.js` (`npm run fake`) and the app's **Play test signal** run it.
+- `app/guide.js`: the steps of the control window's Getting started pane, without DOM code.
 - `npm test`: decoder, routing, preset, ReVuzz loader and ReVuzz mapping tests.
 - `deploy/mediamtx/`: config and setup script for streaming to remote viewers through MediaMTX.
 - `deploy/watch/`: config, setup script and relay (`relay.mjs`) for `/watch` viewers over the internet.

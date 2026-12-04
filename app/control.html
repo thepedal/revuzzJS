@@ -8,6 +8,11 @@
 </head>
 <body>
 <aside id="side">
+  <section class="pane" id="guide" hidden>
+    <h2>Getting started <button id="guideHide" title="Hide this. View > Getting Started brings it back.">hide</button></h2>
+    <ol id="steps"></ol>
+  </section>
+
   <section class="pane" id="project">
     <h2>Project</h2>
     <div class="line big"><span id="projName">–</span></div>
@@ -141,6 +146,7 @@
     </div>
   </div>
 </main>
+<script src="guide.js"></script>
 <script src="control.js"></script>
 </body>
 </html>

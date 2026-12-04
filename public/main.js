@@ -46,8 +46,22 @@ for (const s of SCENES) {
 }
 // `leaving`: the page is about to reload with another project, whose routing is already stored.
 let leaving = false;
-const persist = () => { if (!FOLLOW && !leaving) localStorage.setItem(cur.store, JSON.stringify(router.save())); };
-const persistAll = () => { if (!FOLLOW && !leaving) for (const s of SCENES) localStorage.setItem(s.store, JSON.stringify(s.router.save())); };
+// Saving is the whole routing as text, and in the desktop app the output window reads it all back in
+// (a storage event), so a slider being dragged doesn't save on every movement: the save waits a
+// moment for the next change, and happens at once when the pointer lets go or the page is left.
+// The output window hears of each movement by itself, at once (tellFollowers below).
+const SAVE_WAIT = 250;
+const unsaved = new Set();
+let saveTimer = 0;
+function saveNow() {
+  clearTimeout(saveTimer); saveTimer = 0;
+  if (!FOLLOW && !leaving) for (const s of unsaved) localStorage.setItem(s.store, JSON.stringify(s.router.save()));
+  unsaved.clear();
+}
+const persist = () => { if (FOLLOW || leaving) return; unsaved.add(cur); saveTimer ||= setTimeout(saveNow, SAVE_WAIT); };
+const persistAll = () => { if (FOLLOW || leaving) return; for (const s of SCENES) unsaved.add(s); saveNow(); };
+addEventListener('pointerup', () => { if (unsaved.size) saveNow(); });
+addEventListener('pagehide', saveNow);
 
 const fromHash = LIVE ? -1 : SCENES.findIndex((s) => s.id === location.hash.slice(1));   // following: the app's scene, not the address's
 let cur = SCENES[fromHash >= 0 ? fromHash : Math.max(0, SCENES.findIndex((s) => s.id === localStorage.getItem(SCENE_STORE)))];
@@ -55,7 +69,7 @@ let router = cur.router;
 
 // ---- WebSocket from the bridge ------------------------------------------------------------
 const $status = document.getElementById('status');
-let packets = 0;
+let packets = 0, sourcesGrew = false;
 function onOsc(data) {
   packets++;
   const now = performance.now();
@@ -64,7 +78,7 @@ function onOsc(data) {
   decodePacket(data, (addr, args) => {
     for (const s of SCENES) if (s.router.onMessage(addr, args, now) && s === cur) grew = true;
   });
-  if (grew) { buildRoutes(); persist(); }
+  if (grew) sourcesGrew = true;                               // the panel takes them in once a frame (the frame loop)
 }
 function connect() {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/osc`);
@@ -172,6 +186,7 @@ document.getElementById('sceneInfoDemo').onclick = async () => { writeImport(loc
 const REVUZZ = SCENES.find((s) => s.id === 'revuzz');
 function showRevuzz(routing = null) {
   leaving = true;
+  clearTimeout(saveTimer); unsaved.clear();
   localStorage.removeItem(REVUZZ.store);            // overrides belong to the project they were made on
   if (routing) localStorage.setItem(REVUZZ.store, JSON.stringify(routing));   // ...or come with it (the app's File > Open)
   localStorage.setItem(SCENE_STORE, 'revuzz');
@@ -194,7 +209,33 @@ let rows = {};
 // Addresses come off the wire and out of imported preset files, so escape them before innerHTML.
 const esc = (x) => String(x).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
+// The panel is only kept up while it can be seen: the desktop app's output window, a /watch viewer
+// and a page with the panel hidden (H) leave it alone, and build it when it is shown.
+const $panel = document.getElementById('panel');
+const panelShown = () => DOCK || !$panel.classList.contains('hidden');
+let panelStale = true;
+
+// A target's menu of sources. Until it is opened it holds only what it shows, so a song with
+// hundreds of sources doesn't put hundreds of entries in every row.
+function sourceOptions(t, all) {
+  const none = router.spec.note?.[t] || 'none', src = router.route[t].src;
+  const opts = [`<option value="">— ${esc(none)} —</option>`];
+  if (all) opts.push(...router.sources.map((a) => `<option value="${esc(a)}">${esc(short(a))}</option>`));
+  else if (src && router.sources.includes(src)) opts.push(`<option value="${esc(src)}">${esc(short(src))}</option>`);
+  if (src && !router.sources.includes(src)) opts.push(`<option value="${esc(src)}">${esc(short(src))} (waiting)</option>`);
+  return opts.join('');
+}
+function fillSources(select, t) {
+  const stamp = `${router.sources.length}`;
+  if (select.dataset.full === stamp) return;
+  select.innerHTML = sourceOptions(t, true);
+  select.value = router.route[t].src || '';
+  select.dataset.full = stamp;
+}
+
 function buildRoutes() {
+  if (!panelShown()) { panelStale = true; return; }
+  panelStale = false;
   $routes.replaceChildren();
   rows = {};
   const help = router.spec.help || {};
@@ -202,18 +243,18 @@ function buildRoutes() {
     const tr = document.createElement('tr');
     // A scene can say what drives an unrouted target (the ReVuzz scene: the project's own mapping).
     const none = router.spec.note?.[t] || 'none';
-    const opts = [`<option value="">— ${esc(none)} —</option>`]
-      .concat(router.sources.map((a) => `<option value="${esc(a)}">${esc(short(a))}</option>`));
     const src = router.route[t].src;
-    if (src && !router.sources.includes(src)) opts.push(`<option value="${esc(src)}">${esc(short(src))} (waiting)</option>`);
     tr.innerHTML = `<td class="name" title="${esc(help[t] || '')}">${i + 1} ${esc(router.spec.display?.[t] ?? t)}</td>
       <td><div class="bar"><i></i></div></td>
-      <td><select name="route${i}">${opts.join('')}</select></td>
+      <td><select name="route${i}">${sourceOptions(t, false)}</select></td>
       <td class="gain" title="drag or scroll to change gain"></td>
       <td><button title="clear">×</button></td>`;
     const select = tr.querySelector('select');
     select.value = src || '';
+    // The whole list goes in as the menu is about to open.
+    select.onpointerdown = select.onfocus = select.onkeydown = () => fillSources(select, t);
     select.onchange = () => { router.setSource(t, select.value); persist(); buildRoutes(); };
+    select.onblur = () => { if (panelStale) buildRoutes(); };          // sources that arrived while it was open
     tr.querySelector('.name').onclick = () => { sel = i; };
     tr.querySelector('button').title = 'clear: no source, and no value set by hand';
     tr.querySelector('button').onclick = () => { router.setSource(t, null); persist(); buildRoutes(); };
@@ -226,22 +267,27 @@ function buildRoutes() {
     if (hand) {
       const setAt = (e) => {
         const b = bar.getBoundingClientRect();
-        if (router.setHold(t, (e.clientX - b.left) / Math.max(1, b.width))) { showHold(t); persist(); }
+        if (router.setHold(t, (e.clientX - b.left) / Math.max(1, b.width))) { showHold(t); tellFollowers(t); persist(); }
       };
       bar.onpointerdown = (e) => { if (e.button !== 0) return; e.preventDefault(); bar.setPointerCapture(e.pointerId); sel = i; setAt(e); };
       bar.onpointermove = (e) => { if (bar.hasPointerCapture(e.pointerId)) setAt(e); };
       bar.onwheel = (e) => {
         e.preventDefault();
         const from = router.route[t].hold ?? router.route[t].shown;
-        if (router.setHold(t, from + (e.deltaY < 0 ? 0.01 : -0.01))) { showHold(t); persist(); }
+        if (router.setHold(t, from + (e.deltaY < 0 ? 0.01 : -0.01))) { showHold(t); tellFollowers(t); persist(); }
       };
     }
     const gain = tr.querySelector('.gain');
-    gain.onwheel = (e) => { e.preventDefault(); router.scaleGain(t, e.deltaY < 0 ? 1.1 : 1 / 1.1); persist(); };
+    gain.onwheel = (e) => { e.preventDefault(); router.scaleGain(t, e.deltaY < 0 ? 1.1 : 1 / 1.1); tellFollowers(t); persist(); };
     $routes.appendChild(tr);
     rows[t] = { tr, bar: tr.querySelector('.bar i'), gain };
   });
   $keys.textContent = Math.min(9, router.targets.length);   // later targets: click the name
+  buildSources();
+}
+// The list of sources, and nothing else: all that a new source changes for a row is which of them
+// auto-routing gave it, and that waits while one of the menus is open.
+function buildSources() {
   $sources.replaceChildren(...router.sources.map((a) => {
     const li = document.createElement('li');
     li.innerHTML = `<span title="${esc(a)}"></span><span></span>`;
@@ -255,6 +301,28 @@ function buildRoutes() {
       textContent: 'Nothing received yet. Press play in ReBuzz; taps and parameters are listed here as they arrive.' }));
   }
 }
+function takeInSources() {
+  sourcesGrew = false;
+  persist();                                                  // auto-routing may have given targets the new sources
+  if (!panelShown()) { panelStale = true; return; }
+  if ($routes.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') { panelStale = true; buildSources(); }
+  else buildRoutes();
+}
+
+// The desktop app's output window is told of a value set by hand or a gain as it changes, in a few
+// bytes, and takes the saved routing a moment later (see persist above).
+const followChannel = (DOCK || QUERY.get('follow') === '1') && typeof BroadcastChannel === 'function' ? new BroadcastChannel('revuzzjs.follow') : null;
+function tellFollowers(t) {
+  if (!DOCK || !followChannel) return;
+  const r = router.route[t];
+  followChannel.postMessage({ store: cur.store, t, gain: r.gain, hold: r.src ? null : r.hold });
+}
+if (followChannel && !DOCK) followChannel.onmessage = (e) => {
+  const m = e.data, r = SCENES.find((s) => s.store === m?.store)?.router;
+  if (!r || !Object.hasOwn(r.route, m.t)) return;
+  if (Number.isFinite(m.gain) && m.gain > 0) r.route[m.t].gain = Math.min(64, Math.max(0.05, m.gain));
+  if (Number.isFinite(m.hold)) r.setHold(m.t, m.hold);
+};
 
 // A value set by hand, drawn at once (the panel otherwise catches up a few times a second).
 function showHold(t) {
@@ -451,6 +519,7 @@ setInterval(() => { pps = packets; packets = 0; }, 1000);
 function updatePanel(shown) {
   router.targets.forEach((t, i) => {
     const r = router.route[t], row = rows[t];
+    if (!row) return;
     row.tr.classList.toggle('sel', i === sel);
     row.tr.classList.toggle('unrouted', !r.src);
     const held = !r.src && r.hold !== null && !router.spec.driven?.includes(t);
@@ -492,12 +561,12 @@ addEventListener('keydown', (e) => {
   else if (k === 'p' || k === 'P') cyclePreset(e.shiftKey ? -1 : 1);
   else if (k === ']' || k === '}') { router.cycle(t, 1); persist(); buildRoutes(); }
   else if (k === '[' || k === '{') { router.cycle(t, -1); persist(); buildRoutes(); }
-  else if (k === '+' || k === '=') { router.scaleGain(t, 1.25); persist(); }
-  else if (k === '-' || k === '_') { router.scaleGain(t, 1 / 1.25); persist(); }
+  else if (k === '+' || k === '=') { router.scaleGain(t, 1.25); tellFollowers(t); persist(); }
+  else if (k === '-' || k === '_') { router.scaleGain(t, 1 / 1.25); tellFollowers(t); persist(); }
   else if (k === '0') { router.setSource(t, null); persist(); buildRoutes(); }
   else if (k === 's' || k === 'S') { router.smooth = !router.smooth; $smooth.checked = router.smooth; persist(); }
   else if (k === 'l' || k === 'L') { const d = document.getElementById('sourcesBox'); d.open = !d.open; }
-  else if ((k === 'h' || k === 'H') && !DOCK) { document.getElementById('panel').classList.toggle('hidden'); showPerf(); }
+  else if ((k === 'h' || k === 'H') && !DOCK) { $panel.classList.toggle('hidden'); if (panelStale) buildRoutes(); showPerf(); }
   else if ((k === 'i' || k === 'I') && !DOCK) setPerf(!perfOn);
   else if ((k === 'f' || k === 'F') && !DOCK) {
     if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen();
@@ -761,7 +830,8 @@ function frame() {
     if (ctx.stale && !cur.marksStale) drawStaleMarker();
     gpu?.poll();                                              // closes what is open, and takes in earlier frames' times
   } else cur.view.idle?.();
-  if (quiet || (panelTick = (panelTick + 1) % 3) === 0) updatePanel(shown);   // ~20 Hz is plenty for text
+  if (sourcesGrew) takeInSources();
+  if ((quiet || (panelTick = (panelTick + 1) % 3) === 0) && panelShown()) updatePanel(shown);   // ~20 Hz is plenty for text
   const took = performance.now() - now;
   pageMs = pageMs === undefined ? took : pageMs + 0.1 * (took - pageMs);
 }
