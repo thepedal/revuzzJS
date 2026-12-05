@@ -1,6 +1,6 @@
 {
   "name": "revuzzjs",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "three.js visuals driven by ReBuzz over OSC (Pedal OSC / Pedal OSC Data, schema v2)",
   "type": "module",
   "private": true,
