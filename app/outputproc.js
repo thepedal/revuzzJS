@@ -1,12 +1,26 @@
 // The output window as a program of its own: see app/outputhost.js for why, and for the lines of
-// JSON it takes on stdin and writes to stdout. Started by the app with REVUZZJS_OUTPUT set; it shows
+// JSON the two pass over a local pipe. Started by the app with REVUZZJS_OUTPUT set; it shows
 // one window with the page's picture and ends when that window closes or the app goes away.
 
 import { app, BrowserWindow, shell } from 'electron';
-import { lineReader } from './outputhost.js';
+import { joinApp } from './outputhost.js';
 
 const job = JSON.parse(process.env.REVUZZJS_OUTPUT);
-const say = (m) => { try { process.stdout.write(JSON.stringify(m) + '\n'); } catch { /* the app has gone */ } };
+// Commands that come before the window is up wait for it. The app going away, however it went,
+// ends this copy too.
+let win = null;
+const early = [];
+const say = joinApp(job, (m) => { if (win) obey(m); else early.push(m); }, () => app.quit());
+function obey(m) {
+  if (win.isDestroyed()) return;
+  if (m.cmd === 'fullscreen') win.setFullScreen(!!m.on);
+  else if (m.cmd === 'onTop') win.setAlwaysOnTop(!!m.on);
+  else if (m.cmd === 'size' && m.w > 0 && m.h > 0) win.setContentSize(Math.round(m.w), Math.round(m.h));
+  else if (m.cmd === 'position' && Number.isFinite(m.x) && Number.isFinite(m.y)) win.setPosition(Math.round(m.x), Math.round(m.y));
+  else if (m.cmd === 'url' && isPage(m.url)) win.loadURL(m.url);
+  else if (m.cmd === 'focus') { if (win.isMinimized()) win.restore(); win.focus(); }
+  else if (m.cmd === 'close') win.close();
+}
 
 // A profile of its own: two copies of the browser cannot share one. The page takes the project,
 // scene and routing from the app through the bridge (public/live.js), as a browser would.
@@ -22,7 +36,7 @@ app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 const isPage = (url) => { try { const u = new URL(url); return u.hostname === 'localhost' && u.port === String(job.port); } catch { return false; } };
 
 app.whenReady().then(() => {
-  const win = new BrowserWindow({
+  win = new BrowserWindow({
     title: job.title, useContentSize: true, width: job.w, height: job.h, x: job.x, y: job.y,
     backgroundColor: '#000000', autoHideMenuBar: true, fullscreen: !!job.fullscreen, alwaysOnTop: !!job.onTop,
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
@@ -43,20 +57,6 @@ app.whenReady().then(() => {
   win.on('closed', () => app.quit());
   win.loadURL(job.url);
   say({ ev: 'ready' });
-
-  process.stdin.setEncoding('utf8');
-  process.stdin.on('data', lineReader((m) => {
-    if (win.isDestroyed()) return;
-    if (m.cmd === 'fullscreen') win.setFullScreen(!!m.on);
-    else if (m.cmd === 'onTop') win.setAlwaysOnTop(!!m.on);
-    else if (m.cmd === 'size' && m.w > 0 && m.h > 0) win.setContentSize(Math.round(m.w), Math.round(m.h));
-    else if (m.cmd === 'position' && Number.isFinite(m.x) && Number.isFinite(m.y)) win.setPosition(Math.round(m.x), Math.round(m.y));
-    else if (m.cmd === 'url' && isPage(m.url)) win.loadURL(m.url);
-    else if (m.cmd === 'focus') { if (win.isMinimized()) win.restore(); win.focus(); }
-    else if (m.cmd === 'close') win.close();
-  }));
-  // The app ended, however it ended: so does this.
-  process.stdin.on('end', () => app.quit());
-  process.stdin.on('error', () => app.quit());
+  for (const m of early.splice(0)) obey(m);
 });
 app.on('window-all-closed', () => app.quit());

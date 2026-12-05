@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 import { lineReader, startOutput } from '../app/outputhost.js';
+
+const HOST = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'app', 'outputhost.js')).href;
 
 test('lines of JSON are read from pieces, and chatter between them is passed over', () => {
   const got = [];
@@ -12,7 +16,8 @@ test('lines of JSON are read from pieces, and chatter between them is passed ove
   assert.deepEqual(got, [{ ev: 'ready' }, { ev: 'size', w: 960, h: 540 }]);
 });
 
-// A stand-in for the output window's process: it says it is ready and writes down what it is told.
+// A stand-in for the output window's process, with no input or output of its own, as a windowed
+// program on Windows has: it joins the app's pipe, says it is ready and writes down what it is told.
 function standIn(body) {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'out-')), 'child.mjs');
   fs.writeFileSync(file, body);
@@ -24,21 +29,17 @@ test('the output window process: started with its job, told what to do, and its 
   const seen = path.join(os.tmpdir(), `out-seen-${process.pid}.txt`);
   const child = standIn(`
     import fs from 'node:fs';
+    import { joinApp } from ${JSON.stringify(HOST)};
     const job = JSON.parse(process.env.REVUZZJS_OUTPUT);
-    const say = (m) => process.stdout.write(JSON.stringify(m) + '\\n');
     fs.writeFileSync(${JSON.stringify(seen)}, 'job ' + job.url + '\\n');
+    const say = joinApp(job, (m) => {
+      fs.appendFileSync(${JSON.stringify(seen)}, JSON.stringify(m) + '\\n');
+      if (m.cmd === 'fullscreen') say({ ev: 'fullscreen', on: m.on });
+      if (m.cmd === 'size') say({ ev: 'size', w: m.w + 2, h: m.h });
+      if (m.cmd === 'close') process.exit(0);
+    }, () => process.exit(0));
     say({ ev: 'ready' });
-    process.stdin.setEncoding('utf8');
-    process.stdin.on('data', (d) => {
-      fs.appendFileSync(${JSON.stringify(seen)}, d);
-      for (const line of d.split('\\n').filter(Boolean)) {
-        const m = JSON.parse(line);
-        if (m.cmd === 'fullscreen') say({ ev: 'fullscreen', on: m.on });
-        if (m.cmd === 'size') say({ ev: 'size', w: m.w + 2, h: m.h });
-        if (m.cmd === 'close') process.exit(0);
-      }
-    });
-    process.stdin.on('end', () => process.exit(0));
+    setInterval(() => {}, 1000);
   `);
   let ready = 0, changes = 0, closed = null;
   const out = startOutput({ exe: process.execPath, args: [child], job: { url: 'http://localhost:1/?out=1', w: 1280, h: 720, fullscreen: false },
@@ -61,7 +62,38 @@ test('the output window process: started with its job, told what to do, and its 
   fs.rmSync(seen, { force: true });
 });
 
-test('a process that ends before it is ready, or cannot be started, is reported as never having come up', async () => {
+test('the copy ends when the app stops it, and a stranger on the pipe is not listened to', async () => {
+  const jobFile = path.join(os.tmpdir(), `out-job-${process.pid}.json`);
+  const child = standIn(`
+    import fs from 'node:fs';
+    import { joinApp } from ${JSON.stringify(HOST)};
+    const job = JSON.parse(process.env.REVUZZJS_OUTPUT);
+    fs.writeFileSync(${JSON.stringify(jobFile)}, JSON.stringify(job));
+    const say = joinApp(job, () => {}, () => process.exit(0));
+    say({ ev: 'ready' });
+    setInterval(() => {}, 1000);
+  `);
+  let ready = 0, changes = 0, closed = null;
+  const out = startOutput({ exe: process.execPath, args: [child], job: { w: 100, h: 100 }, onReady: () => ready++, onChange: () => changes++, onClosed: (r) => { closed = r; } });
+  await until(() => ready === 1);
+  const job = JSON.parse(fs.readFileSync(jobFile, 'utf8'));
+  // Someone else who found the pipe, without the word and then with a second hello.
+  for (const hello of [{ ev: 'hello', token: 'guess' }, { ev: 'hello', token: job.token }]) {
+    const s = net.connect(job.pipe);
+    await new Promise((r) => s.on('connect', r));
+    s.write(JSON.stringify(hello) + '\n' + JSON.stringify({ ev: 'fullscreen', on: true }) + '\n');
+    await new Promise((r) => { s.on('close', r); s.on('error', r); });
+  }
+  assert.equal(changes, 0);
+  assert.equal(out.isFullScreen(), false);
+  assert.equal(closed, null);                                 // and the real one is still there
+  out.kill();
+  await until(() => closed !== null);
+  assert.equal(closed, true);
+  fs.rmSync(jobFile, { force: true });
+});
+
+test('a process that ends before it is ready, never answers, or cannot be started, is reported as never having come up', async () => {
   let closed = null;
   startOutput({ exe: process.execPath, args: [standIn('process.exit(3);')], job: { w: 1, h: 1 }, onClosed: (r) => { closed = r; } });
   await until(() => closed !== null);

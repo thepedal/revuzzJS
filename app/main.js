@@ -59,6 +59,7 @@ const BUILD = buildId(path.join(path.dirname(fileURLToPath(import.meta.url)), '.
 let control = null, panels = null, output = null, sender = null, bridge = null;
 let panelsRect = null;
 let lastError = '', lastStats = null, quitting = false;
+let outputAsked = false;                                      // the output window was asked to close, by the app
 let ownFailed = false;                                        // the output window's own process would not start: not tried again this run
 const logLines = [];
 
@@ -298,15 +299,22 @@ function openOutput() {
       exe: process.execPath, args: app.isPackaged ? [] : [app.getAppPath()],
       job: { url: outputUrl(config, true), port: config.httpPort, title: 'ReVuzzJS Output', x, y, w, h, fullscreen: o.fullscreen, onTop: o.onTop,
              angle: config.angle, userData: path.join(app.getPath('userData'), 'output-window'), switches: passedOn() },
-      log, onReady: push, onChange: () => { if (!quitting) push(); },
+      log, onReady: () => { upAt = Date.now(); push(); }, onChange: () => { if (!quitting) push(); },
       onClosed: (wasReady) => {
         if (output !== mine) return;
         output = null;
         if (quitting) return;
-        if (!wasReady) { ownFailed = true; log('output window: its own process did not start, so it opens inside the app'); openOutput(); }
-        else push();
+        // Never came up, or went again within seconds without being asked to: not tried again this run.
+        const brief = wasReady && !outputAsked && Date.now() - upAt < 5000;
+        if (!wasReady || brief) {
+          ownFailed = true;
+          log(`output window: its own process ${brief ? 'closed again at once' : 'did not start'}, so it opens inside the app`);
+          openOutput();
+        } else push();
       },
     });
+    let upAt = 0;
+    outputAsked = false;
     output = mine;
     push();
     return;
@@ -749,7 +757,7 @@ const handlers = {
   },
   'output-open': () => openOutput(),
   'sender-open': () => openSender(),
-  'output-close': () => output?.close(),
+  'output-close': () => { outputAsked = true; output?.close(); },
   'output-fullscreen': (on) => {
     config = cleanConfig({ ...config, output: { ...config.output, fullscreen: !!on } });
     saveConfig();
