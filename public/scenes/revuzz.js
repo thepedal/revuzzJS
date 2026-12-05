@@ -238,7 +238,7 @@ export function create(renderer) {
     });
   }
   Object.assign(info, { views: stack.views, setView: (i) => { viewing = i; stack.setView(i); }, check,
-    setTimer: (t) => stack.setTimer(t), timings: () => ({ ...stack.timings(), auto: governor ? autoScale : null }) });
+    setTimer: (t) => stack.setTimer(t), timings: () => ({ ...stack.timings(), auto: governor ? autoScale : null, autoRest: !!governor?.resting(performance.now()) }) });
   const byName = Object.fromEntries(stack.layers.map((l) => [l.name, l]));
   const lfo = new Waveforms();
   const clock = new SongClock();

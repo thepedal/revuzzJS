@@ -926,12 +926,12 @@ function perfReport() {
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   return { frame: frames.read(), scene: cur.id,
     gpu: t ? t.total : gpuTimer?.ms('frame'), width: t?.width ?? size.x, height: t?.height ?? size.y,
-    geometry: t?.geometry ?? null, auto: t?.auto ?? null, aside, page: pageMs, own: OUT,
+    geometry: t?.geometry ?? null, auto: t?.auto ?? null, autoRest: !!t?.autoRest, aside, page: pageMs, own: OUT,
     layers: t ? t.layers.map((l) => ({ name: l.name, ms: l.ms })) : null };
 }
 // "GPU 9.8 ms at 1280×720", with "auto 70%" while the detail is being held down and the geometry's own size if it has one.
 const gpuText = (r) => (r.gpu === undefined ? '' : ` · GPU ${msText(r.gpu)}`) + ` at ${r.width}×${r.height}`
-  + (r.auto !== null && r.auto !== undefined && r.auto < 1 ? ` (auto ${Math.round(r.auto * 100)}%)` : '')
+  + (r.auto !== null && r.auto !== undefined && (r.auto < 1 || r.autoRest) ? ` (auto ${Math.round(r.auto * 100)}%${r.autoRest ? ', less was no faster' : ''})` : '')
   + (r.geometry ? `, geometry ${r.geometry[0]}×${r.geometry[1]}` : '')
   + (r.aside ? ' (making room)' : '');
 // Where a slow window's time is not going: "page 0.8 ms · display 16.7 ms" under GPU times that fit

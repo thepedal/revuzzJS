@@ -214,3 +214,15 @@ test('a card whose time does not go down with the pixels: back to the detail it 
   assert.ok(scale > 0.8, `scale ${scale.toFixed(2)}`);
   assert.ok(low < 55 * 30, `${Math.round(low / 55)} of 280 seconds below 60%`);
 });
+
+test('just over a frame\'s time: a small gain in milliseconds that cures it is not taken for no gain', () => {
+  // 18.2 ms frames at full detail, 17.0 at three quarters, on time below that; the GPU time barely moves.
+  const g = new DetailGovernor({ budget: 1000 / 60 });
+  let now = 0, scale = 1;
+  for (let i = 0; i < 60 * 40; i++) {
+    const frame = scale > 0.9 ? 18.2 : scale > 0.7 ? 17.0 : 16.7;
+    now += frame;
+    scale = g.sample(now, 15 + 3 * scale, frame);
+  }
+  assert.ok(scale < 0.95, `scale ${scale.toFixed(2)}`);        // it did not go back to full detail and 18.2 ms
+});
