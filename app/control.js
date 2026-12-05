@@ -51,15 +51,14 @@ function render() {
   $('size').value = o.size; $('res').value = o.res; $('geo').value = o.geo; $('fps').value = o.fps;
   $('previewMode').value = c.preview; $('auto').checked = o.auto;
   $('fullscreen').checked = st.output.open ? st.output.fullscreen : o.fullscreen;
-  $('onTop').checked = o.onTop; $('autoOpen').checked = o.autoOpen;
+  $('onTop').checked = o.onTop; $('autoOpen').checked = o.autoOpen; $('own').checked = o.own;
 
   renderLink();
   renderGuide();
 
   $('angle').value = c.angle;
-  $('freePresent').checked = c.freePresent;
-  $('angleNote').hidden = c.angle === st.angleNow && c.freePresent === st.freePresentNow;
-  $('version').textContent = `ReVuzzJS ${st.version}${st.freePresentNow ? ' · not waiting for the display' : ''}`;
+  $('angleNote').hidden = c.angle === st.angleNow;
+  $('version').textContent = `ReVuzzJS ${st.version}`;
 
   // While the bridge runs the main process lays the page over <main>; the start card is underneath.
   $('stopped').hidden = on;
@@ -201,9 +200,9 @@ $('previewMode').onchange = (e) => set({ preview: e.target.value });
 $('fullscreen').onchange = (e) => api.request('output-fullscreen', e.target.checked);
 $('onTop').onchange = (e) => set({ output: { onTop: e.target.checked } });
 $('autoOpen').onchange = (e) => set({ output: { autoOpen: e.target.checked } });
+$('own').onchange = (e) => set({ output: { own: e.target.checked } });
 
 $('angle').onchange = (e) => set({ angle: e.target.value });
-$('freePresent').onchange = (e) => set({ freePresent: e.target.checked });
 $('relaunch').onclick = () => api.request('relaunch');
 $('reloadPanels').onclick = () => api.request('reload-panels');
 $('devtools').onclick = () => api.request('devtools');

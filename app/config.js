@@ -13,8 +13,8 @@ export const DEFAULT_CONFIG = {
   autostart: true,
   guide: true,          // show "Getting started" in the control window
   angle: 'default',
-  freePresent: false,     // frames are handed to Windows without waiting for the display (see app/main.js)
-  output: { display: 0, size: '1280x720', fullscreen: false, onTop: false, res: '', autoOpen: false, auto: false, fps: '', geo: '' },
+  output: { display: 0, size: '1280x720', fullscreen: false, onTop: false, res: '', autoOpen: false, auto: false, fps: '', geo: '',
+            own: true },   // own: the output window runs as a process of its own (app/outputhost.js)
   preview: 'light',
   project: '',          // the .revuzz file that is open, if it was opened from disk
   recent: [],           // project files, newest first
@@ -35,12 +35,12 @@ export function cleanConfig(c) {
     autostart: typeof c?.autostart === 'boolean' ? c.autostart : d.autostart,
     guide: typeof c?.guide === 'boolean' ? c.guide : d.guide,
     angle: pick(c?.angle, ANGLES, d.angle),
-    freePresent: typeof c?.freePresent === 'boolean' ? c.freePresent : d.freePresent,
     output: {
       display: Number.isFinite(Number(o.display)) ? Number(o.display) : d.output.display,
       size: pick(o.size, SIZES, d.output.size),
       fullscreen: !!o.fullscreen, onTop: !!o.onTop,
       res: pick(String(o.res ?? ''), RES, ''),
+      own: typeof o.own === 'boolean' ? o.own : d.output.own,
       autoOpen: !!o.autoOpen,
       auto: !!o.auto, fps: pick(String(o.fps ?? ''), FPS, ''), geo: pick(String(o.geo ?? ''), GEO, ''),
     },
@@ -60,5 +60,8 @@ export function cleanConfig(c) {
 // rate and the rate itself are the output window's own.
 const geo = (c) => (c.output.geo ? `&geo=${c.output.geo}` : '');
 export const controlUrl = (c) => `http://localhost:${c.httpPort}/?ui=dock${c.preview === 'light' ? '&res=540&fps=30&aside=1' : ''}${geo(c)}`;
-export const outputUrl = (c) => `http://localhost:${c.httpPort}/?follow=1&panel=0${c.output.res ? `&res=${c.output.res}` : ''}` +
+// own: the address for an output window in a process of its own, which has no storage in common
+// with the control window and follows it through the bridge (?out=1). Otherwise the window shares
+// the app's storage (?follow=1).
+export const outputUrl = (c, own = false) => `http://localhost:${c.httpPort}/?${own ? 'out' : 'follow'}=1&panel=0${c.output.res ? `&res=${c.output.res}` : ''}` +
   `${c.output.auto ? '&auto=1' : ''}${c.output.fps ? `&fps=${c.output.fps}` : ''}${geo(c)}`;

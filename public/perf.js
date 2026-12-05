@@ -153,10 +153,16 @@ export class DetailGovernor {
   // nothing; half the pixels showing nothing means the picture's size is not what frames wait for
   // (the display, the window manager, another program, a card that slows down when it has less to do).
   knee(frame) {
-    const best = this.trail.find((t) => t.frame <= 1.07 * frame);
+    // "About as quick" is judged by how far over a frame's time each was, not by the whole frame
+    // time: from 18 ms to 17 is most of the way to 16.7, though it is only a few percent.
+    const over = Math.max(0, frame - this.budget);
+    const best = this.trail.find((t) => t.frame - this.budget <= 2 * over + 0.3);
     if (!best || best.scale <= this.scale) return undefined;
     return this.scale <= 0.72 * best.scale || this.scale === this.min ? best.scale : undefined;
   }
+
+  // Less detail was tried and brought nothing, and trouble is being left alone for now.
+  resting(now) { return now < this.restUntil; }
 
   sample(now, gpuMs, frameMs) {
     if (now < this.quietUntil) { this.since = null; return this.scale; }

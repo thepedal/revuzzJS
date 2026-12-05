@@ -20,7 +20,7 @@
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0"
   },
-  "main": "app/main.js",
+  "main": "app/entry.js",
   "author": "thepedal",
   "build": {
     "appId": "net.thepedal.revuzzjs",

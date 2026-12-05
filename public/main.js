@@ -81,15 +81,37 @@ function onOsc(data) {
   });
   if (grew) sourcesGrew = true;                               // the panel takes them in once a frame (the frame loop)
 }
+let socket = null;
 function connect() {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/osc`);
   ws.binaryType = 'arraybuffer';
-  ws.onopen = () => setStatus('bridge connected, waiting for OSC', 'warn');
+  ws.onopen = () => { socket = ws; setStatus('bridge connected, waiting for OSC', 'warn'); };
   ws.onmessage = (e) => {
-    if (typeof e.data === 'string') onLive(e.data);               // the desktop app's state; OSC is binary
-    else onOsc(e.data);
+    if (typeof e.data !== 'string') onOsc(e.data);
+    else if (e.data.startsWith('{"pass":"')) onPass(e.data);      // a note from the app's other window
+    else onLive(e.data);                                          // the desktop app's state; OSC is binary
   };
-  ws.onclose = () => { setStatus('bridge offline, retrying…', 'bad'); setTimeout(connect, 1000); };
+  ws.onclose = () => { if (socket === ws) socket = null; setStatus('bridge offline, retrying…', 'bad'); setTimeout(connect, 1000); };
+}
+// The desktop app's two windows tell each other small things: how the output window is doing, a
+// slider as it moves. When they share a browser that is a BroadcastChannel; when the output window
+// is a process of its own (?out=1) nothing is shared, and the note goes by way of the bridge, which
+// passes it on to pages on this computer only. A note may arrive both ways: each is safe to take twice.
+const OUT = QUERY.get('out') === '1';                         // the output window as a process of its own
+const noteTakers = {};
+function onPass(text) {
+  let m;
+  try { m = JSON.parse(text); } catch { return; }
+  if (typeof m?.pass === 'string' && Object.hasOwn(noteTakers, m.pass)) noteTakers[m.pass](m.data);
+}
+function noteLine(name, on) {
+  const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(`revuzzjs.${name}`) : null;
+  if (channel) channel.onmessage = (e) => on(e.data);
+  noteTakers[name] = on;
+  return (data) => {
+    channel?.postMessage(data);
+    if (socket?.readyState === 1) socket.send(JSON.stringify({ pass: name, data }));
+  };
 }
 function setStatus(text, cls) { $status.textContent = text; $status.className = cls; }
 // A viewer takes the stamped stream instead, and applies each datagram when the sound gets to it.
@@ -470,18 +492,18 @@ addEventListener('keydown', (e) => { if (e.key === 'Escape' && learning) { stopL
 
 // The desktop app's output window is told of a value set by hand or a gain as it changes, in a few
 // bytes, and takes the saved routing a moment later (see persist above).
-const followChannel = (DOCK || QUERY.get('follow') === '1') && typeof BroadcastChannel === 'function' ? new BroadcastChannel('revuzzjs.follow') : null;
-function tellFollowers(t) {
-  if (!DOCK || !followChannel) return;
-  const r = router.route[t];
-  followChannel.postMessage({ store: cur.store, t, gain: r.gain, hold: r.src ? null : r.hold });
-}
-if (followChannel && !DOCK) followChannel.onmessage = (e) => {
-  const m = e.data, r = SCENES.find((s) => s.store === m?.store)?.router;
+const sayFollow = DOCK || OUT || QUERY.get('follow') === '1' ? noteLine('follow', (m) => {
+  if (DOCK) return;
+  const r = SCENES.find((s) => s.store === m?.store)?.router;
   if (!r || !Object.hasOwn(r.route, m.t)) return;
   if (Number.isFinite(m.gain) && m.gain > 0) r.route[m.t].gain = Math.min(64, Math.max(0.05, m.gain));
   if (Number.isFinite(m.hold)) r.setHold(m.t, m.hold);
-};
+}) : null;
+function tellFollowers(t) {
+  if (!DOCK || !sayFollow) return;
+  const r = router.route[t];
+  sayFollow({ store: cur.store, t, gain: r.gain, hold: r.src ? null : r.hold });
+}
 
 // A value set by hand, drawn at once (the panel otherwise catches up a few times a second).
 function showHold(t) {
@@ -869,19 +891,17 @@ if (LIVE?.error) console.warn('[live] could not take in the app\'s project:', LI
 // scenes. I shows it and hides it; the desktop app's control window always shows it, for its own
 // preview and for the output window, which tells it once a second how it is doing.
 const PERF_STORE = 'revuzzjs.perf';
-const OUTPUT = QUERY.get('follow') === '1';                   // the desktop app's output window
+const OUTPUT = QUERY.get('follow') === '1' || OUT;            // the desktop app's output window
 const $perf = document.getElementById('perf'), $perfHud = document.getElementById('perfHud');
 const frames = new FrameStats();
 let perfOn = DOCK || (!FOLLOW && localStorage.getItem(PERF_STORE) === '1');
 let pageMs;                                                   // this page's own work for a frame (script and draw calls), smoothed
 let gpuTimer;                                                 // made when first needed; null: this browser has none
 let wantedAt = -Infinity, outReport = null;
-const perfChannel = (DOCK || OUTPUT) && typeof BroadcastChannel === 'function' ? new BroadcastChannel('revuzzjs.perf') : null;
-if (perfChannel) perfChannel.onmessage = (e) => {
-  const m = e.data;
+const sayPerf = DOCK || OUTPUT ? noteLine('perf', (m) => {
   if (OUTPUT && m?.want) wantedAt = performance.now();        // the control window is looking
-  else if (DOCK && m?.report) outReport = { ...m.report, at: performance.now() };
-};
+  else if (DOCK && m?.report && typeof m.report.frame === 'object') outReport = { ...m.report, at: performance.now() };
+}) : null;
 // ?aside=1 (the control window's light preview): while the output window is drawing, the preview
 // takes a small share of the graphics card (360p, 15 frames a second). One card draws both
 // pictures, and the output window's is the one that counts.
@@ -906,12 +926,12 @@ function perfReport() {
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   return { frame: frames.read(), scene: cur.id,
     gpu: t ? t.total : gpuTimer?.ms('frame'), width: t?.width ?? size.x, height: t?.height ?? size.y,
-    geometry: t?.geometry ?? null, auto: t?.auto ?? null, aside, page: pageMs,
+    geometry: t?.geometry ?? null, auto: t?.auto ?? null, autoRest: !!t?.autoRest, aside, page: pageMs, own: OUT,
     layers: t ? t.layers.map((l) => ({ name: l.name, ms: l.ms })) : null };
 }
 // "GPU 9.8 ms at 1280×720", with "auto 70%" while the detail is being held down and the geometry's own size if it has one.
 const gpuText = (r) => (r.gpu === undefined ? '' : ` · GPU ${msText(r.gpu)}`) + ` at ${r.width}×${r.height}`
-  + (r.auto !== null && r.auto !== undefined && r.auto < 1 ? ` (auto ${Math.round(r.auto * 100)}%)` : '')
+  + (r.auto !== null && r.auto !== undefined && (r.auto < 1 || r.autoRest) ? ` (auto ${Math.round(r.auto * 100)}%${r.autoRest ? ', less was no faster' : ''})` : '')
   + (r.geometry ? `, geometry ${r.geometry[0]}×${r.geometry[1]}` : '')
   + (r.aside ? ' (making room)' : '');
 // Where a slow window's time is not going: "page 0.8 ms · display 16.7 ms" under GPU times that fit
@@ -923,8 +943,8 @@ const isSlow = (r) => r.frame.dropped > 2 || (r.gpu !== undefined && r.frame.ref
 function showPerf() {
   const hud = perfOn && !DOCK && document.getElementById('panel').classList.contains('hidden');
   $perf.hidden = !perfOn; $perfHud.hidden = !hud;
-  if (OUTPUT && timing()) perfChannel?.postMessage({ report: perfReport() });
-  if (DOCK) perfChannel?.postMessage({ want: 1 });
+  if (OUTPUT && timing()) sayPerf?.({ report: perfReport() });
+  if (DOCK) sayPerf?.({ want: 1 });
   if (!perfOn) return;
   const out = DOCK && outReport && performance.now() - outReport.at < 3000 ? outReport : null;
   outLive = !!out && out.frame.fps > 0;
@@ -970,9 +990,10 @@ const FPS_CAP = Number(QUERY.get('fps')) > 0 ? Math.min(240, Number(QUERY.get('f
 let due = 0;                                                  // when the next frame may be drawn
 // The control window while the output window draws: every frame it puts on its own display can
 // cost the output window one of its frames (two displays, one clock in the browser), so it asks for
-// few. The light preview at 15 a second; with the preview off, the bars and numbers at 5.
+// few. The light preview at 15 a second; with the preview off, the bars and numbers at 5. An
+// output window in a process of its own is not held up this way, and only the preview makes room.
 const QUIET_PANEL_MS = 200;
-const quietWait = () => (!DOCK || !outLive ? 0 : !preview ? QUIET_PANEL_MS : aside ? 1000 / ASIDE_FPS : 0);
+const quietWait = () => (!DOCK || !outLive ? 0 : !preview ? (outReport?.own ? 0 : QUIET_PANEL_MS) : aside ? 1000 / ASIDE_FPS : 0);
 function tick() {
   frame();
   const wait = quietWait();

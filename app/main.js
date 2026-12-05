@@ -24,6 +24,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createBridge } from '../lib/bridge.js';
 import { buildId } from '../lib/build.js';
+import { startOutput } from './outputhost.js';
 import { createTestSignal } from '../lib/testsignal.js';
 import { cleanConfig, outputUrl, controlUrl } from './config.js';
 import * as proj from './project.js';
@@ -45,13 +46,6 @@ function saveConfig() {
 // Graphics backend, for machines where a heavy project stalls the GPU process under Direct3D.
 // Has to be set before the app is ready, so a change applies from the next launch.
 if (config.angle !== 'default') app.commandLine.appendSwitch('use-angle', config.angle);
-// Every window's frames are handed to Windows by one thread of the graphics process, and by default
-// each hand-over waits for the display. With the control window and the output window both showing,
-// a frame of the control window makes the output window miss one or two of its own (measured: 15 ms
-// in Present for each of 277 frames in 5 seconds). This switch stops the wait. Frames are still
-// started on the display's tick. The price can be a tear line in a fullscreen output window, which
-// is why it is a setting.
-if (config.freePresent) app.commandLine.appendSwitch('disable-gpu-vsync');
 // The output window keeps drawing while it is covered or on another monitor.
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
@@ -65,6 +59,8 @@ const BUILD = buildId(path.join(path.dirname(fileURLToPath(import.meta.url)), '.
 let control = null, panels = null, output = null, sender = null, bridge = null;
 let panelsRect = null;
 let lastError = '', lastStats = null, quitting = false;
+let outputAsked = false;                                      // the output window was asked to close, by the app
+let ownFailed = false;                                        // the output window's own process would not start: not tried again this run
 const logLines = [];
 
 function log(line) {
@@ -85,7 +81,7 @@ function state() {
   return {
     running: !!bridge?.running, error: lastError, config, stats: lastStats,
     pageUrl: `http://localhost:${config.httpPort}/`, lanUrls: lanUrls(),
-    output: { open: !!output, fullscreen: !!output?.isFullScreen() },
+    output: { open: !!output, fullscreen: !!output?.isFullScreen(), own: !!output?.own },
     sender: { open: !!sender },
     signal: { on: !!signal?.running, ports: signal?.ports ?? [] },
     displays: screen.getAllDisplays().map((d, i) => ({
@@ -95,7 +91,6 @@ function state() {
     project: { name: project.name, path: project.path, dirty: project.dirty },
     link: linkState,
     version: app.getVersion() + (BUILD ? ` (${BUILD})` : ''), angleNow: app.commandLine.getSwitchValue('use-angle') || 'default',
-    freePresentNow: app.commandLine.hasSwitch('disable-gpu-vsync'),
   };
 }
 const push = () => control?.webContents.send('state', state());
@@ -117,7 +112,7 @@ async function startBridge() {
   bridge.on('state', () => { if (!quitting) push(); });
   try {
     await bridge.start();
-    if (output) output.loadURL(outputUrl(config));       // the port may have changed
+    if (output) output.loadURL(outputUrl(config, output.own));       // the port may have changed
     if (sender) sender.loadURL(bridge.sendUrl);          // and each start has a new sender key
     showPanels();
   } catch (e) {
@@ -277,6 +272,18 @@ function placePanels() {
                      width: Math.round(panelsRect.width * z), height: Math.round(panelsRect.height * z) });
 }
 
+// Graphics switches this copy was started with go to the output window's copy too, so a machine
+// that needs one to draw at all needs it once. --output-debugging-port=N opens the output window's
+// own copy to a debugger, as --remote-debugging-port does for this one.
+const PASS_ON = ['use-gl', 'enable-unsafe-swiftshader', 'ignore-gpu-blocklist', 'disable-gpu', 'disable-gpu-compositing', 'no-sandbox'];
+function passedOn() {
+  const list = PASS_ON.filter((n) => app.commandLine.hasSwitch(n)).map((n) => [n, app.commandLine.getSwitchValue(n)]);
+  if (config.angle === 'default' && app.commandLine.hasSwitch('use-angle')) list.push(['use-angle', app.commandLine.getSwitchValue('use-angle')]);
+  const port = app.commandLine.getSwitchValue('output-debugging-port');
+  if (/^\d{2,5}$/.test(port)) list.push(['remote-debugging-port', port]);
+  return list;
+}
+
 function openOutput() {
   if (output) { output.focus(); return; }
   if (!bridge?.running) return;
@@ -284,9 +291,36 @@ function openOutput() {
   const display = screen.getAllDisplays().find((d) => d.id === o.display) ?? screen.getPrimaryDisplay();
   const [w, h] = o.size.split('x').map(Number);
   const area = display.workArea;
+  const x = Math.round(area.x + Math.max(0, (area.width - w) / 2)), y = Math.round(area.y + Math.max(0, (area.height - h) / 2));
+  // In a process of its own, so the control window's frames cannot hold its frames up
+  // (app/outputhost.js). If that process will not start, the window opens in this one as before.
+  if (o.own && !ownFailed) {
+    const mine = startOutput({
+      exe: process.execPath, args: app.isPackaged ? [] : [app.getAppPath()],
+      job: { url: outputUrl(config, true), port: config.httpPort, title: 'ReVuzzJS Output', x, y, w, h, fullscreen: o.fullscreen, onTop: o.onTop,
+             angle: config.angle, userData: path.join(app.getPath('userData'), 'output-window'), switches: passedOn() },
+      log, onReady: () => { upAt = Date.now(); push(); }, onChange: () => { if (!quitting) push(); },
+      onClosed: (wasReady) => {
+        if (output !== mine) return;
+        output = null;
+        if (quitting) return;
+        // Never came up, or went again within seconds without being asked to: not tried again this run.
+        const brief = wasReady && !outputAsked && Date.now() - upAt < 5000;
+        if (!wasReady || brief) {
+          ownFailed = true;
+          log(`output window: its own process ${brief ? 'closed again at once' : 'did not start'}, so it opens inside the app`);
+          openOutput();
+        } else push();
+      },
+    });
+    let upAt = 0;
+    outputAsked = false;
+    output = mine;
+    push();
+    return;
+  }
   output = new BrowserWindow({
-    title: 'ReVuzzJS Output', useContentSize: true, width: w, height: h,
-    x: Math.round(area.x + Math.max(0, (area.width - w) / 2)), y: Math.round(area.y + Math.max(0, (area.height - h) / 2)),
+    title: 'ReVuzzJS Output', useContentSize: true, width: w, height: h, x, y,
     backgroundColor: '#000000', autoHideMenuBar: true, fullscreen: o.fullscreen, alwaysOnTop: o.onTop,
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
   });
@@ -701,7 +735,7 @@ const handlers = {
     if (before.guide !== config.guide) buildMenu();
     if (output) {
       if (before.output.onTop !== config.output.onTop) output.setAlwaysOnTop(config.output.onTop);
-      if (outputUrl(before) !== outputUrl(config) && bridge?.running) output.loadURL(outputUrl(config));
+      if (outputUrl(before) !== outputUrl(config) && bridge?.running) output.loadURL(outputUrl(config, output.own));
       if (before.output.size !== config.output.size && !output.isFullScreen()) {
         const [w, h] = config.output.size.split('x').map(Number);
         output.setContentSize(w, h);
@@ -723,7 +757,7 @@ const handlers = {
   },
   'output-open': () => openOutput(),
   'sender-open': () => openSender(),
-  'output-close': () => output?.close(),
+  'output-close': () => { outputAsked = true; output?.close(); },
   'output-fullscreen': (on) => {
     config = cleanConfig({ ...config, output: { ...config.output, fullscreen: !!on } });
     saveConfig();
@@ -778,7 +812,7 @@ else {
     checkLink();
     setInterval(checkLink, 3000);
   });
-  app.on('before-quit', () => { quitting = true; });
+  app.on('before-quit', () => { quitting = true; output?.kill?.(); });
   app.on('window-all-closed', () => app.quit());
   app.on('will-quit', () => { signal?.stop(); bridge?.stop(); });
 }
