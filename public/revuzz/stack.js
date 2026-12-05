@@ -91,7 +91,9 @@ void main(){
 const PROBE_N = 16;
 
 // layers: from project.parseProject(). sources: { 'plasma.frag': '<glsl>', composite.frag, present.frag }.
-export function createStack(renderer, layers, sources) {
+// geometryScale: the G-buffer's size as a share of the picture's (1: the same). Raymarched geometry
+// is usually what a frame costs, and the light and effect layers above it keep the picture's own size.
+export function createStack(renderer, layers, sources, { geometryScale = 1 } = {}) {
   const scene = new THREE.Scene();
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
@@ -127,6 +129,8 @@ export function createStack(renderer, layers, sources) {
   let gpu = null;                         // the readout's GPU timer (perf.js), while someone is looking
 
   let w = 2, h = 2;
+  const gScale = Math.min(1, Math.max(0.25, Number(geometryScale) || 1));
+  const gSize = () => [Math.max(2, Math.round(w * gScale)), Math.max(2, Math.round(h * gScale))];
   let acc = [target(w, h), target(w, h)], scratch = target(w, h);
   const needsG = layers.some((l) => l.kind === 'geometry' || l.kind === 'light');
   const gbuffer = needsG ? gbufferTarget(w, h) : null;
@@ -214,7 +218,8 @@ export function createStack(renderer, layers, sources) {
     try { l.sim = createSim({ THREE, renderer, vertex: VERTEX }, l.header, l.compute, l.name, Math.random, l.sdfMap ?? null); }
     catch (e) { problems.push(`${l.name}: the simulation couldn't be set up (${e.message})`); failed.add(l.name); }
   }
-  const targets = () => [...acc, scratch, ...(gbuffer ? [gbuffer] : []), ...(snapshot ? [snapshot] : []), ...(prevFrame ? [prevFrame] : []),
+  // The picture-sized buffers. The G-buffer and the copy of its normals have the geometry's size.
+  const targets = () => [...acc, scratch, ...(prevFrame ? [prevFrame] : []),
     ...live.flatMap((l) => [...(l.hist ?? []), ...(l.aux ? [l.aux] : [])])];
 
   const reader = (l) => (name, fallback) => {
@@ -348,7 +353,7 @@ export function createStack(renderer, layers, sources) {
     return i ? [i.videoWidth || i.width || 1, i.videoHeight || i.height || 1] : [1, 1];
   };
   const snapshotScene = () => {
-    snapshot ??= target(w, h);
+    snapshot ??= target(...gSize());
     snapshot.texture.minFilter = snapshot.texture.magFilter = THREE.NearestFilter;
     copy.uniforms.uTex.value = gbuffer.textures[1];
     draw(copy, snapshot);
@@ -505,12 +510,13 @@ export function createStack(renderer, layers, sources) {
     // What the timer has measured: the size drawn at, and milliseconds for each layer that draws, in
     // the order of `views` (a layer that is off, or not measured yet, has none). A master light's time
     // includes its shadow maps, a simulate layer's its agents' step.
+    size: () => [w, h],
     timings() {
       const parts = live.map((l, i) => ({ l, ms: gpu?.ms(`layer:${i}`) })).filter((x) => x.l.mat)
         .map((x) => ({ name: x.l.name, kind: x.l.kind, ms: x.l.enabled ? x.ms : undefined }));
       const present = gpu?.ms('present');
       const known = parts.filter((x) => x.ms !== undefined);
-      return { width: w, height: h, layers: parts, present,
+      return { width: w, height: h, geometry: gbuffer && gScale < 1 ? gSize() : null, layers: parts, present,
         total: gpu && (known.length || present !== undefined) ? known.reduce((a, x) => a + x.ms, present ?? 0) : undefined };
     },
     // Compile every shader before the first frame, one at a time, off the main thread where the
@@ -541,6 +547,7 @@ export function createStack(renderer, layers, sources) {
     resize(width, height) {
       w = Math.max(2, Math.floor(width)); h = Math.max(2, Math.floor(height));
       for (const t of targets()) t.setSize(w, h);
+      gbuffer?.setSize(...gSize()); snapshot?.setSize(...gSize());
       shared.uResolution.value.set(w, h);
     },
     // The caller sets param uniforms on layers[i].uniforms first. time: wall-clock seconds;
@@ -704,6 +711,7 @@ export function createStack(renderer, layers, sources) {
     },
     dispose() {
       for (const t of targets()) t.dispose();
+      gbuffer?.dispose(); snapshot?.dispose();
       releaseShadows();
       for (const l of live) { l.mat?.dispose(); l.lightMat?.dispose(); releaseDepth(l); l.sim?.dispose(); }
       composite.dispose(); present.dispose(); copy.dispose(); probeMat.dispose(); debugMat.dispose();

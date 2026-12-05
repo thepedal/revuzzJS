@@ -15,7 +15,7 @@
 //
 //   npm run app                        npm run app -- C:\songs\sprawl.revuzz
 
-import { app, BrowserWindow, WebContentsView, ipcMain, screen, shell, Menu, clipboard, dialog, session, desktopCapturer } from 'electron';
+import { app, BrowserWindow, WebContentsView, ipcMain, screen, shell, Menu, clipboard, dialog, session, desktopCapturer, contentTracing } from 'electron';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
@@ -23,6 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createBridge } from '../lib/bridge.js';
+import { buildId } from '../lib/build.js';
 import { createTestSignal } from '../lib/testsignal.js';
 import { cleanConfig, outputUrl, controlUrl } from './config.js';
 import * as proj from './project.js';
@@ -44,10 +45,23 @@ function saveConfig() {
 // Graphics backend, for machines where a heavy project stalls the GPU process under Direct3D.
 // Has to be set before the app is ready, so a change applies from the next launch.
 if (config.angle !== 'default') app.commandLine.appendSwitch('use-angle', config.angle);
+// Every window's frames are handed to Windows by one thread of the graphics process, and by default
+// each hand-over waits for the display. With the control window and the output window both showing,
+// a frame of the control window makes the output window miss one or two of its own (measured: 15 ms
+// in Present for each of 277 frames in 5 seconds). This switch stops the wait. Frames are still
+// started on the display's tick. The price can be a tear line in a fullscreen output window, which
+// is why it is a setting.
+if (config.freePresent) app.commandLine.appendSwitch('disable-gpu-vsync');
 // The output window keeps drawing while it is covered or on another monitor.
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
+// Windows otherwise counts a window that another one covers as hidden, and its frames stop coming
+// at the display's rate: the output window is usually behind the control window, or captured by OBS.
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
+// The commit a checkout is running, for the version line: read once, it is the code that was loaded.
+const BUILD = buildId(path.join(path.dirname(fileURLToPath(import.meta.url)), '..'));
 let control = null, panels = null, output = null, sender = null, bridge = null;
 let panelsRect = null;
 let lastError = '', lastStats = null, quitting = false;
@@ -80,7 +94,8 @@ function state() {
     })),
     project: { name: project.name, path: project.path, dirty: project.dirty },
     link: linkState,
-    version: app.getVersion(), angleNow: app.commandLine.getSwitchValue('use-angle') || 'default',
+    version: app.getVersion() + (BUILD ? ` (${BUILD})` : ''), angleNow: app.commandLine.getSwitchValue('use-angle') || 'default',
+    freePresentNow: app.commandLine.hasSwitch('disable-gpu-vsync'),
   };
 }
 const push = () => control?.webContents.send('state', state());
@@ -251,7 +266,7 @@ function showPanels({ reload = false } = {}) {
     control.contentView.addChildView(panels);
   }
   const url = panels.webContents.getURL();
-  if (reload || !url.startsWith(controlUrl(config))) panels.webContents.loadURL(controlUrl(config));
+  if (reload || url.split('#')[0] !== controlUrl(config)) panels.webContents.loadURL(controlUrl(config));
   placePanels();
   panels.setVisible(true);
 }
@@ -639,8 +654,31 @@ function buildMenu() {
     { label: '&View', submenu: [
       { label: '&Getting Started', type: 'checkbox', checked: config.guide, click: (item) => { config = cleanConfig({ ...config, guide: item.checked }); saveConfig(); push(); } },
       { type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' },
-      { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
+      { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' },
+      { type: 'separator' }, { label: 'Record a &Performance Trace (5 seconds)', click: recordTrace }] },
   ]));
+}
+
+// View > Record a Performance Trace: five seconds of what the browser inside the app was doing (its
+// windows' frames, the graphics process, the display's ticks), saved as a file for whoever is
+// looking into missed frames. It holds timings and the app's own page addresses, nothing typed.
+let tracing = false;
+async function recordTrace() {
+  if (tracing) return;
+  tracing = true;
+  try {
+    await contentTracing.startRecording({
+      included_categories: ['gpu', 'viz', 'cc', 'benchmark', 'latency', 'latencyInfo', 'toplevel', 'ui', 'blink', 'rail',
+        'disabled-by-default-gpu.service', 'disabled-by-default-viz.framesink'],
+    });
+    log('recording a performance trace for 5 seconds…');
+    await new Promise((res) => setTimeout(res, 5000));
+    const file = path.join(app.getPath('temp'), `revuzzjs-trace-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+    await contentTracing.stopRecording(file);
+    log(`performance trace saved: ${file}`);
+    shell.showItemInFolder(file);
+  } catch (e) { log(`could not record a trace: ${e.message}`); }
+  tracing = false;
 }
 
 // A project file given to the program: ReVuzzJS.exe C:\songs\sprawl.revuzz
@@ -663,7 +701,7 @@ const handlers = {
     if (before.guide !== config.guide) buildMenu();
     if (output) {
       if (before.output.onTop !== config.output.onTop) output.setAlwaysOnTop(config.output.onTop);
-      if (before.output.res !== config.output.res && bridge?.running) output.loadURL(outputUrl(config));
+      if (outputUrl(before) !== outputUrl(config) && bridge?.running) output.loadURL(outputUrl(config));
       if (before.output.size !== config.output.size && !output.isFullScreen()) {
         const [w, h] = config.output.size.split('x').map(Number);
         output.setContentSize(w, h);
@@ -680,6 +718,7 @@ const handlers = {
         }
       }
     }
+    if (controlUrl(before) !== controlUrl(config)) showPanels();       // the preview's detail, or the geometry's
     push();
   },
   'output-open': () => openOutput(),
@@ -730,7 +769,7 @@ else {
     openControl();
     showProject();
     for (const ev of ['display-added', 'display-removed']) screen.on(ev, push);
-    log(`ReVuzzJS ${app.getVersion()} · Electron ${process.versions.electron} · settings in ${configFile}`);
+    log(`ReVuzzJS ${app.getVersion()}${BUILD ? ` (${BUILD})` : ''} · Electron ${process.versions.electron} · settings in ${configFile}`);
     if (config.autostart) await startBridge();
     if (config.output.autoOpen && bridge?.running) openOutput();
     openFromArgs(process.argv);
