@@ -167,9 +167,21 @@ export const info = {
 };
 const tell = (change) => { Object.assign(info, change); info.changed?.(); };
 
-const label = (p) => p.name.replace(/^u/, '');
-const TARGETS = project.sources ? project.layers.flatMap((l) =>
-  routableParams(parseHeader(project.sources[l.shader])).map((p) => ({ t: `${l.name}.${label(p)}`, layer: l.name, p }))) : [];
+const label = (p) => (p.name === '@opacity' ? 'opacity' : p.name === ENABLE_PARAM ? 'on' : p.name.replace(/^u/, ''));
+// Besides its params, a layer that draws has two targets of its own: whether it is on, and (where it
+// is blended into the picture) its opacity. They are routed, set by hand and saved like any param;
+// the panel shows the first as the layer's switch.
+const ON = { name: ENABLE_PARAM, min: 0, max: 1, desc: 'the layer on (from half up) or off' };
+const OPACITY = { name: '@opacity', min: 0, max: 1, desc: 'how much of the layer is blended into the picture' };
+const TARGETS = project.sources ? project.layers.flatMap((l) => {
+  const header = parseHeader(project.sources[l.shader]);
+  const blended = l.kind !== 'camera' && l.kind !== 'geometry' && !header.aux;
+  return [
+    ...(l.kind === 'camera' ? [] : [{ t: `${l.name}.@on`, layer: l.name, p: ON, special: 'on' }]),
+    ...(blended ? [{ t: `${l.name}.@opacity`, layer: l.name, p: OPACITY, special: 'opacity' }] : []),
+    ...routableParams(header).map((p) => ({ t: `${l.name}.${label(p)}`, layer: l.name, p })),
+  ];
+}) : [];
 const mapped = project.engine.targets();
 const isMapped = (x) => mapped.has(`${x.layer}\0${x.p.name}`);
 const automated = project.automation.targets();
@@ -194,6 +206,12 @@ export const routes = {
   range: Object.fromEntries(TARGETS.map((x) => [x.t, [x.p.min, x.p.max]])),
   driven: TARGETS.filter((x) => isMapped(x) || isAutomated(x)).map((x) => x.t),
   defaults: {},
+  // For the panel's layout: each target's layer, its name within the layer, the layer's kind, and
+  // the target that is the layer's switch.
+  group: Object.fromEntries(TARGETS.map((x) => [x.t, x.layer])),
+  label: Object.fromEntries(TARGETS.map((x) => [x.t, label(x.p)])),
+  groupNote: Object.fromEntries(project.layers.map((l) => [l.name, l.kind])),
+  toggle: Object.fromEntries(TARGETS.filter((x) => x.special === 'on').map((x) => [x.layer, x.t])),
 };
 const DRIVEN = new Set(routes.driven);
 
@@ -228,7 +246,7 @@ export function create(renderer) {
 
   // What a param goes back to every frame before mappings drive it (Layer.ResetToBase).
   const bases = stack.layers.map((l) => ({
-    l, enabled: l.enabled,
+    l, enabled: l.enabled, opacity: l.opacity,
     floats: l.header.params.filter((p) => p.type !== 'color' && p.type !== 'text' && p.type !== 'font' && l.uniforms[p.name])
       .map((p) => ({ u: l.uniforms[p.name], base: Number(l.bases[p.name] ?? p.default ?? 0) })),
     colors: l.header.params.filter((p) => p.type === 'color' && l.uniforms[p.name])
@@ -281,7 +299,7 @@ export function create(renderer) {
       if (++frames === 3) localStorage.removeItem(GUARD);
       if (frames === 20) check();
       for (const b of bases) {
-        b.l.enabled = b.enabled;
+        b.l.enabled = b.enabled; b.l.opacity = b.opacity;
         for (const f of b.floats) f.u.value = f.base;
         for (const c of b.colors) c.u.value.set(c.base[0], c.base[1], c.base[2]);
       }
@@ -295,9 +313,16 @@ export function create(renderer) {
       project.automation.evaluate(clock.beats, apply);      // keyframes win over a mapping on the same param
       // Panel overrides win over the project, per param.
       for (const x of TARGETS) {
+        const r = router.route[x.t];
+        if (x.special) {
+          // The layer's own switch and opacity, by the same rule as a param.
+          const l = byName[x.layer], over = r.src || (r.hold !== null && !DRIVEN.has(x.t));
+          if (x.special === 'on') { if (over) l.enabled = shown[x.t] >= 0.5; else shown[x.t] = l.enabled ? 1 : 0; }
+          else if (over) l.opacity = shown[x.t]; else shown[x.t] = Math.min(1, Math.max(0, l.opacity));
+          continue;
+        }
         const u = byName[x.layer].uniforms[x.p.name];
         if (!u) continue;
-        const r = router.route[x.t];
         // A source wins anywhere; a value set by hand only where the project drives nothing.
         if (r.src || (r.hold !== null && !DRIVEN.has(x.t))) u.value = x.p.min + shown[x.t] * (x.p.max - x.p.min);
         // Otherwise show where the project has put the param, so the panel's bars follow its mappings.
