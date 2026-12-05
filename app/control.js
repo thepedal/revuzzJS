@@ -53,6 +53,7 @@ function render() {
   $('fullscreen').checked = st.output.open ? st.output.fullscreen : o.fullscreen;
   $('onTop').checked = o.onTop; $('autoOpen').checked = o.autoOpen; $('own').checked = o.own;
 
+  $('hdri').value = c.hdri.viewers; $('hdriApp').checked = c.hdri.app; $('hdriApp').disabled = !c.hdri.viewers;
   renderLink();
   renderGuide();
 
@@ -201,6 +202,9 @@ $('fullscreen').onchange = (e) => api.request('output-fullscreen', e.target.chec
 $('onTop').onchange = (e) => set({ output: { onTop: e.target.checked } });
 $('autoOpen').onchange = (e) => set({ output: { autoOpen: e.target.checked } });
 $('own').onchange = (e) => set({ output: { own: e.target.checked } });
+
+$('hdri').onchange = (e) => set({ hdri: { ...st.config.hdri, viewers: e.target.value } });
+$('hdriApp').onchange = (e) => set({ hdri: { ...st.config.hdri, app: e.target.checked } });
 
 $('angle').onchange = (e) => set({ angle: e.target.value });
 $('relaunch').onclick = () => api.request('relaunch');

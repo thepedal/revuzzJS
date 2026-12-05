@@ -2,7 +2,8 @@
 // localStorage) under their file names, and decoded into textures set up as ReVuzz's TextureSlot does:
 // rows top-down (v = 0 is the top of the image), repeat wrap, a full mip chain, and no sRGB decode
 // (shaders linearise LDR images themselves). An .hdr or .exr is linear float, flagged to the shader as
-// <name>Linear = 1.
+// <name>Linear = 1. Which of the two it is comes from the file's first bytes, not its name: the
+// desktop app sends browsers a big .exr environment map as a smaller .hdr under the same name.
 //
 // A video (any file that isn't a still image, as in ReVuzz) plays in a <video> element, looping at its
 // own rate with no sound, where ReVuzz pipes it through ffmpeg. So it plays what this browser can
@@ -47,6 +48,13 @@ function finish(tex) {
   return tex;
 }
 
+// 'hdr' or 'exr' by a file's first bytes ("#?" starts a Radiance .hdr, 76 2f 31 01 an OpenEXR), else by its name.
+export function hdrKind(head, ext) {
+  if (head[0] === 0x23 && head[1] === 0x3f) return 'hdr';
+  if (head[0] === 0x76 && head[1] === 0x2f && head[2] === 0x31 && head[3] === 0x01) return 'exr';
+  return ext === 'exr' ? 'exr' : 'hdr';
+}
+
 // Returns { texture, linear, dispose } for an image or a video a project names, or null if the file
 // hasn't been added. Throws if it won't decode or play.
 export async function loadTexture(name) {
@@ -63,13 +71,15 @@ export async function loadTexture(name) {
     return { texture: finish(tex), linear: 0 };
   }
   if (ext === 'hdr' || ext === 'exr') {
-    const mod = ext === 'hdr' ? await import('three/addons/loaders/RGBELoader.js') : await import('three/addons/loaders/EXRLoader.js');
-    const loader = ext === 'hdr' ? new mod.RGBELoader() : new mod.EXRLoader();
+    const bytes = await blob.arrayBuffer();
+    const hdr = hdrKind(new Uint8Array(bytes, 0, Math.min(4, bytes.byteLength)), ext) === 'hdr';
+    const mod = hdr ? await import('three/addons/loaders/RGBELoader.js') : await import('three/addons/loaders/EXRLoader.js');
+    const loader = hdr ? new mod.RGBELoader() : new mod.EXRLoader();
     loader.setDataType(THREE.HalfFloatType);
-    const d = loader.parse(await blob.arrayBuffer());
+    const d = loader.parse(bytes);
     const tex = new THREE.DataTexture(d.data, d.width, d.height, d.format ?? THREE.RGBAFormat, THREE.HalfFloatType);
     // three's .hdr data is top-down already; its .exr data is bottom-up, so flip that on upload.
-    tex.flipY = ext === 'exr';
+    tex.flipY = !hdr;
     return { texture: finish(tex), linear: 1 };
   }
   const bitmap = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });

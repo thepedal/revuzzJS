@@ -21,7 +21,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createBridge } from '../lib/bridge.js';
 import { buildId } from '../lib/build.js';
 import { startOutput } from './outputhost.js';
@@ -29,6 +29,7 @@ import { createTestSignal } from '../lib/testsignal.js';
 import { cleanConfig, outputUrl, controlUrl } from './config.js';
 import * as proj from './project.js';
 import { createLive } from './live.js';
+import { createHdriCache } from './hdri.js';
 import * as link from './link.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -436,9 +437,40 @@ function serveProject(url, res, req) {
 // second and sent on when they change. app/live.js serves it; public/live.js is the page's side.
 const live = createLive();
 let liveFor = null;                                          // what live's project was made from
+let shareTurn = 0;
 function shareProject(p, key) {
-  liveFor = key;
+  liveFor = key; shareTurn++;
   if (live.setProject(p)) bridge?.broadcast(live.message());
+}
+
+// Big environment maps go to browsers as smaller copies (app/hdri.js), kept beside the settings.
+// An .exr is decoded by three.js, which the installed app carries beside app.asar.
+const hdri = createHdriCache(path.join(app.getPath('userData'), 'hdri-cache'), { log, exr: async () => {
+  const dir = app.isPackaged ? path.join(process.resourcesPath, 'three') : null;
+  const at = (rel, bare) => import(dir ? pathToFileURL(path.join(dir, rel)).href : bare);
+  const T = await at('build/three.module.js', 'three');
+  const { EXRLoader } = await at('examples/jsm/loaders/EXRLoader.js', 'three/addons/loaders/EXRLoader.js');
+  const loader = new EXRLoader().setDataType(T.HalfFloatType);
+  return { decode: (bytes) => loader.parse(bytes), toFloat: T.DataUtils.fromHalfFloat };
+} });
+// The images as the app's own windows get them: the files, or the smaller copies if that is ticked.
+const appImages = (images) => hdri.all(images, config.hdri.app ? config.hdri.viewers : '');
+
+// Share a project read from disk. Making the copies of a 16K map takes a few seconds the first
+// time; browsers keep what they had until then, and the app's own windows don't wait.
+async function shareFile(p, file) {
+  const key = `file:${file}`, turn = ++shareTurn;
+  liveFor = key;
+  try {
+    const images = await hdri.all(p.images, config.hdri.viewers), full = await appImages(p.images);
+    if (turn !== shareTurn) return;                          // another project, or another size, since
+    if (live.setProject({ name: p.name, text: p.text, shaders: p.shaders, images, full })) bridge?.broadcast(live.message());
+  } catch (e) { log(`browsers cannot be sent ${p.name}: ${e.message}`); }
+}
+// The HDRI size changed: send browsers the open project again.
+function reshare() {
+  if (!project.path || projectBusy) return;
+  try { shareFile(proj.readProject(project.path, { libraryDirs: config.libraryDirs, builtin }), project.path); } catch {}
 }
 async function syncLive() {
   if (projectBusy || !bridge?.running) return;
@@ -451,8 +483,7 @@ async function syncLive() {
     // Open since the last run (File > Open shares it itself): read it from disk again.
     if (liveFor !== `file:${project.path}`) {
       try {
-        const p = proj.readProject(project.path, { libraryDirs: config.libraryDirs, builtin });
-        shareProject({ name: p.name, text: p.text, shaders: p.shaders, images: p.images }, `file:${project.path}`);
+        shareFile(proj.readProject(project.path, { libraryDirs: config.libraryDirs, builtin }), project.path);
       } catch (e) { liveFor = `file:${project.path}`; log(`browsers cannot be sent ${page.project}: ${e.message}`); }
     }
   } else if (liveFor !== `page:${page.boot}`) {
@@ -540,14 +571,14 @@ async function openProject(file, { ask = true, keep = false, routing } = {}) {
     }
     const p = proj.readProject(file, { libraryDirs: config.libraryDirs, builtin });
     served = {
-      token: crypto.randomBytes(12).toString('hex'), images: p.images,
+      token: crypto.randomBytes(12).toString('hex'), images: await appImages(p.images),
       json: JSON.stringify({ name: p.name, text: p.text, shaders: p.shaders, images: Object.keys(p.images), routing: routing ?? p.routing }),
     };
     const r = await callPage(`window.revuzzjsApp.open(${JSON.stringify(`/app/${served.token}/`)}, ${JSON.stringify({ keep })})`, 20000);
     if (!r?.ok) throw new Error(r?.error ?? 'The panels did not answer.');
     project = { path: file, name: p.name, dirty: false, saved: p.routing };
     videos = { of: file, files: p.videos };
-    shareProject({ name: p.name, text: p.text, shaders: p.shaders, images: p.images }, `file:${file}`);
+    shareFile(p, file);
     config = cleanConfig({ ...config, project: file, recent: proj.addRecent(config.recent, file) });
     saveConfig();
     const nVideos = Object.keys(p.videos).length;
@@ -733,6 +764,10 @@ const handlers = {
     config = cleanConfig({ ...config, ...patch, output: { ...config.output, ...(patch?.output ?? {}) } });
     saveConfig();
     if (before.guide !== config.guide) buildMenu();
+    if (before.hdri.viewers !== config.hdri.viewers || before.hdri.app !== config.hdri.app) {
+      // The app's own windows take the project in again if what they show changed; browsers are told either way.
+      if (before.hdri.app !== config.hdri.app || config.hdri.app) reloadProject(); else reshare();
+    }
     if (output) {
       if (before.output.onTop !== config.output.onTop) output.setAlwaysOnTop(config.output.onTop);
       if (outputUrl(before) !== outputUrl(config) && bridge?.running) output.loadURL(outputUrl(config, output.own));

@@ -29,7 +29,9 @@ export function storeRouting(state, storage) {
 }
 
 // Make the stored project the app's one, fetching it only when this browser doesn't hold it already.
-export async function takeProject(state, { storage, fetch, putMedia, clearMedia }) {
+// full: ask for the images as the app's own windows have them (its output window), not the smaller
+// environment maps browsers are sent.
+export async function takeProject(state, { storage, fetch, putMedia, clearMedia, full = false }) {
   const want = state.project, have = readImport(storage);
   if (!want) {
     if (have) { writeImport(storage, null); await clearMedia().catch(() => {}); }
@@ -43,7 +45,7 @@ export async function takeProject(state, { storage, fetch, putMedia, clearMedia 
   const b = await res.json();
   const blobs = [];
   for (const name of b.images ?? []) {
-    const r = await fetch(`${base}media/${encodeURIComponent(name)}`, { cache: 'no-store' });
+    const r = await fetch(`${base}${full ? 'full' : 'media'}/${encodeURIComponent(name)}`, { cache: 'no-store' });
     if (r.ok) blobs.push([name, await r.blob()]);          // a missing image leaves that one layer without it
   }
   storage.removeItem(LIVE_STORE);
@@ -76,7 +78,7 @@ async function start() {
   // The app's own windows don't need this: they share the storage the project is in.
   if (q.get('ui') === 'dock' || q.get('follow') === '1' || q.get('follow') === '0') return null;
   const { putMedia, clearMedia } = await import('./revuzz/media.js');
-  return followApp({ storage: localStorage, fetch: (...a) => fetch(...a), putMedia, clearMedia });
+  return followApp({ storage: localStorage, fetch: (...a) => fetch(...a), putMedia, clearMedia, full: q.get('out') === '1' });
 }
 
 export const LIVE = typeof location === 'undefined' ? null : await start();

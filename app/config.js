@@ -6,6 +6,7 @@ export const RES = ['', '360', '540', '720', '1080', 'full'];       // '' = the 
 export const ANGLES = ['default', 'd3d11', 'gl', 'vulkan'];
 export const FPS = ['', '60', '30'];                                  // '' = the display's own rate
 export const GEO = ['', '75', '50'];                                  // geometry layers' size, % of the picture's ('' = the same)
+export const HDRI = ['', '4096', '2048', '1024'];                     // the widest an environment map is sent ('' = as the file is)
 export const PREVIEWS = ['light', 'full'];                            // the control window's preview: 540p at 30 fps, or as the page draws
 
 export const DEFAULT_CONFIG = {
@@ -19,6 +20,9 @@ export const DEFAULT_CONFIG = {
   project: '',          // the .revuzz file that is open, if it was opened from disk
   recent: [],           // project files, newest first
   libraryDirs: [],      // folders searched for shaders and images a project's own folder doesn't hold
+  // Environment maps (.hdr, .exr) wider than `viewers` pixels go to browsers as a smaller copy
+  // (app/hdri.js); app: the app's own windows show that copy too.
+  hdri: { viewers: '2048', app: false },
   link: { port: 0, server: '' },   // the server link the app set up: the page port its firewall rule is for, and the server's address on it
 };
 
@@ -48,6 +52,7 @@ export function cleanConfig(c) {
     project: typeof c?.project === 'string' && c.project.length < 1000 ? c.project : '',
     recent: paths(c?.recent, 10),
     libraryDirs: paths(c?.libraryDirs, 20),
+    hdri: { viewers: pick(String(c?.hdri?.viewers ?? d.hdri.viewers), HDRI, d.hdri.viewers), app: !!c?.hdri?.app },
     link: {
       port: port(c?.link?.port, 0),
       server: typeof c?.link?.server === 'string' && /^[0-9.]{7,15}$/.test(c.link.server) ? c.link.server : '',
