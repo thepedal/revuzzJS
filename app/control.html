@@ -46,6 +46,14 @@
     <h3>Open in a browser</h3>
     <ul id="urls"></ul>
     <p class="hint">A browser on this page follows the scene, routing and project you set here. Add <b>?follow=0</b> to the address for a page of its own.</p>
+    <div class="grid2">
+      <label for="hdri" title="A project's environment map (.hdr or .exr) can be 8K or 16K: hundreds of megabytes that each browser has to download before it shows anything. The app sends browsers a copy no wider than this instead, made once and kept. Lighting looks the same; a sky drawn straight from the map is softer. The file on disk is not changed.">HDRIs for viewers</label>
+      <select id="hdri">
+        <option value="">as the file is</option><option value="4096">4K at most</option>
+        <option value="2048">2K at most (default)</option><option value="1024">1K at most (smallest)</option>
+      </select>
+    </div>
+    <label class="check" title="The control window's preview and the output window show the smaller copy too. For a computer whose graphics card has no room for a 16K map."><input type="checkbox" id="hdriApp"> in this app's windows too</label>
     <h3>Sound and picture in step (experimental)</h3>
     <div class="line">
       <button id="senderOpen" title="Open the window that sends this computer's sound to viewers on the /watch page">Sound sender…</button>

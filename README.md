@@ -208,6 +208,18 @@ A project can also be given to the program: `npm run app -- C:\songs\sprawl.revu
 on `ReVuzzJS.exe`. The panel's **import…** and dropping files on the window work as before; a project
 that came in that way has no file behind it until **Save As…**.
 
+**Big environment maps.** An HDRI from [Poly Haven](https://polyhaven.com/hdris) at 8K or 16K is
+hundreds of megabytes, which every browser following the app (the page on port 8080, or `/watch`
+through your server) has to download before it shows anything. So the app sends browsers a copy of
+any `.hdr` or `.exr` no wider than **HDRIs for viewers** in the Bridge pane: 2K unless you pick 4K, 1K
+or "as the file is". A 16K map of 400 MB goes out as about 8 MB at 2K, or 2 MB at 1K. The copy is made when the
+project opens (a few seconds for a 16K map, with a line in the log), kept in
+`%APPDATA%\revuzzjs\hdri-cache` for next time, and made again if the file changes; the file itself
+is never touched. Pixels are averaged in linear light, so the lighting a scene gets from the map is
+the same; only a sky drawn straight from the map is softer. The app's own windows keep showing the
+file as it is, unless **in this app's windows too** is ticked, which is worth it on a graphics card
+with no room for a 16K texture. Images added by hand in a browser's panel are not changed.
+
 `npm start` and a plain browser still work as before, and can run instead of the app (not at the same
 time on the same ports). Presets and imported projects are kept per program and per page port: the
 app does not see the ones saved in Brave, so export them there and import them here. Settings are in
@@ -534,6 +546,7 @@ the top are dimmed when no `/rebuzz/song` data is arriving.
 - `public/vendor/opus-decoder.min.js`: [opus-decoder](https://github.com/eshaz/wasm-audio-decoders) 0.7.12
   (MIT; libopus, BSD), the viewer's Opus decoder.
 - `lib/testsignal.js`: the stand-in for ReBuzz's OSC. `tools/fake-rebuzz.js` (`npm run fake`) and the app's **Play test signal** run it.
+- `app/hdri.js`: the smaller copies of big environment maps that browsers are sent, without Electron code.
 - `app/guide.js`: the steps of the control window's Getting started pane, without DOM code.
 - `npm test`: decoder, routing, preset, ReVuzz loader and ReVuzz mapping tests.
 - `deploy/mediamtx/`: config and setup script for streaming to remote viewers through MediaMTX.

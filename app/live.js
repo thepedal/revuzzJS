@@ -4,7 +4,10 @@
 //
 //   GET /app/live.json                    { live: 1, project: { id, name } | null, scene, stores }
 //   GET /app/live/<id>/project.json       { name, text, shaders, images: [name] } of the open project
-//   GET /app/live/<id>/media/<name>       one of that project's images
+//   GET /app/live/<id>/media/<name>       one of that project's images, as browsers get it: a big
+//                                         environment map as the smaller copy the app made (app/hdri.js)
+//   GET /app/live/<id>/full/<name>        the same as the app's own windows get it (its output window
+//                                         in a process of its own asks here)
 //
 // and sends live.json's text again, as a WebSocket text frame, whenever it changes (lib/bridge.js:
 // hello, broadcast). The page's side of this is public/live.js. Videos and fonts are already served
@@ -19,7 +22,7 @@ import fs from 'node:fs';
 const STORE = /^revuzzjs\.routing\.[\w.]+$/;
 
 export function createLive() {
-  let project = null;                                   // { id, name, json, images: { name: path } }
+  let project = null;                                   // { id, name, json, images: { name: path }, full: { name: path } }
   let scene = null, stores = {};
   let text = '';
 
@@ -33,19 +36,19 @@ export function createLive() {
 
   return {
     // The project on screen: { name, text, shaders: { file: glsl }, images: { name: path } }, or null
-    // for the demo. The id changes when the project, a shader or an image file does. Returns whether
-    // anything changed.
+    // for the demo. full: the same images as the app's own windows show them, where that differs.
+    // The id changes when the project, a shader or an image file does. Returns whether anything changed.
     setProject(p) {
       if (!p) { project = null; return build(); }
-      const images = { ...(p.images ?? {}) };
+      const images = { ...(p.images ?? {}) }, full = { ...images, ...(p.full ?? {}) };
       const json = JSON.stringify({ name: p.name, text: p.text, shaders: p.shaders ?? {}, images: Object.keys(images) });
       const hash = crypto.createHash('sha1').update(json);
+      const stamp = (file) => { try { const st = fs.statSync(file); return `${st.size}:${st.mtimeMs}`; } catch { return 'missing'; } };
       for (const [name, file] of Object.entries(images)) {
-        let stamp = 'missing';
-        try { const st = fs.statSync(file); stamp = `${st.size}:${st.mtimeMs}`; } catch {}
-        hash.update(`\0${name}\0${stamp}`);
+        hash.update(`\0${name}\0${stamp(file)}`);
+        if (full[name] !== file) hash.update(`\0full\0${stamp(full[name])}`);
       }
-      project = { id: hash.digest('hex').slice(0, 20), name: p.name, json, images };
+      project = { id: hash.digest('hex').slice(0, 20), name: p.name, json, images, full };
       return build();
     },
     // The control window's scene and every scene's routing ({ storage key: routing }).
@@ -71,9 +74,10 @@ export function createLive() {
         res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(project.json);
         return true;
       }
-      const name = what.startsWith('media/') ? what.slice(6) : '';
-      if (!name || !Object.hasOwn(project.images, name)) { res.writeHead(404).end('not found'); return true; }
-      fs.readFile(project.images[name], (err, body) => {
+      const from = what.startsWith('full/') ? project.full : project.images;
+      const name = /^(media|full)\//.test(what) ? what.slice(what.indexOf('/') + 1) : '';
+      if (!name || !Object.hasOwn(from, name)) { res.writeHead(404).end('not found'); return true; }
+      fs.readFile(from[name], (err, body) => {
         if (err) { res.writeHead(404).end('not found'); return; }
         res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' }).end(body);
       });
