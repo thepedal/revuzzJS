@@ -45,6 +45,7 @@
   </section>
   <section class="pane" id="paneRouting">
   <h2>Layers and parameters</h2>
+  <input id="routeFilter" type="search" placeholder="filter: a layer or a parameter" spellcheck="false" hidden>
   <table id="routes"></table>
   <div class="row">
     <label><input type="checkbox" id="smooth" checked> smoothing <kbd>S</kbd></label>
@@ -82,6 +83,11 @@
     <kbd>0</kbd> clear · <kbd>H</kbd> hide · <kbd>F</kbd> fullscreen · <kbd>I</kbd> frame times
   </footer>
 </aside>
+
+<div id="picker" hidden>
+  <div class="row"><input id="pickFind" type="search" placeholder="search sources" spellcheck="false"><button id="pickLearn" title="Take the next source that is moved by hand: turn a knob or drag a slider in ReBuzz">learn</button></div>
+  <ul id="pickList"></ul>
+</div>
 
 <script type="module" src="main.js"></script>
 </body>

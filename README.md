@@ -274,7 +274,7 @@ jumps works, not only an onset. Up to six shockwaves overlap. With a single expo
 takes it and HUE drifts on its own. The points are large and soft, with no fine sparkle, so the
 picture holds up in a compressed 1080p stream.
 
-Pick any source per target from its dropdown. Scroll on the gain value to adjust it. Routing,
+Pick any source per target from its source button: see [Picking a source](#picking-a-source). Scroll on the gain value to adjust it. Routing,
 gains and smoothing are saved in the browser (localStorage). A saved source that isn't on the
 wire yet shows as "(waiting)" and lights up when it arrives. **auto-route** forgets the saved routing.
 
@@ -298,7 +298,7 @@ this browser only. `sprawl.revuzz.nodes.json` is ReVuzz's node-layout file, not 
 
 The project's own mappings drive its params, with ReVuzz's rules, so nothing is auto-routed here. Every
 float param of every layer is still a target, named `<layer>.<Param>`, and its bar shows where the
-project has put it. A target the project maps reads "project mapping" in its dropdown. Pick a source
+project has put it. A target the project maps reads "project mapping" on its source button. Pick a source
 there to override the project for that param: it then sweeps the param's declared min..max as the routed
 value goes 0..1. Clear it (`0` or ×) to hand the param back to the project.
 
@@ -307,6 +307,31 @@ bar: drag it, or scroll over it, to set the param by hand. It turns blue, the la
 param's value, and it stays there until you pick a source or clear it with ×. These values are saved
 with the routing: in presets, and by **Save** in the desktop app. In the other scenes a target with
 no source can be set the same way.
+
+The params are listed under a heading for each layer, with the layer's kind and, while the readout
+is on, the graphics card's time for it. The arrow folds a layer's rows away, and the box above the
+table narrows them to what is typed in it (a layer's name, a param's, or both). Each layer that draws
+has two targets of its own besides its params:
+
+- **on**, the tick in its heading. Untick it to switch the layer off, here and in the output window.
+  × beside it hands the switch back to the project. It is greyed where the project's own mapping or
+  automation switches the layer.
+- **opacity**, the first row of a layer that is blended into the picture (not geometry, a camera or
+  an aux producer). Set it by hand, or give it a source like any param.
+
+Both are saved with the routing.
+
+#### Picking a source
+
+A target's source button opens a list of every source under a search box. Sources are grouped by
+where they come from (each tap, each machine's params, the song) and show their values as they move.
+Type to narrow the list: every word has to be in the source's name or its group, so `kick rms` or
+`3o3 cut` is enough. Arrow keys and Enter pick, as does a click; Esc leaves. Sources that arrive
+while the list is open are added to it.
+
+**learn** listens instead: turn a knob or drag a slider in ReBuzz, and the param that moved becomes
+the target's source. Taps and the song position are never learned, and a param that a pattern is
+already moving is left out. Esc stops listening; it gives up by itself after 20 seconds.
 
 The demo stacks plasma, a disc, zoom trails, an RGB split, a vignette and the AgX tonemap. Its mappings:
 
@@ -488,6 +513,7 @@ the top are dimmed when no `/rebuzz/song` data is arriving.
 - `bridge.js`: UDP to WebSocket forwarder and static file server. It forwards raw OSC packets unchanged.
 - `public/osc.js`: OSC decoder (bundles, `f i d h s T F N I`).
 - `public/routing.js`: latched values and source-to-target routing, without DOM code.
+- `public/sources.js`: the source picker's grouping and search, and learn, without DOM code.
 - `public/presets.js`: preset capture, recall, validation, file import and export, without DOM code.
 - `public/main.js`: renderer, scene switching, panel and keys.
 - `public/perf.js`: the readout's frame counter and GPU timer, without DOM code.
