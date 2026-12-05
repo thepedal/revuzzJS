@@ -114,6 +114,7 @@
     <label class="check"><input type="checkbox" id="fullscreen"> fullscreen on that monitor <kbd>F11</kbd></label>
     <label class="check"><input type="checkbox" id="onTop"> keep on top</label>
     <label class="check"><input type="checkbox" id="autoOpen"> open it when the app opens</label>
+    <label class="check" title="The output window runs as a second copy of the program, so nothing the control window draws can make it miss a frame. Untick to have it inside the app as before, if it will not open or does not follow. Applies the next time the window is opened."><input type="checkbox" id="own"> in a process of its own</label>
     <p class="hint">In OBS add a Window Capture and pick <b>ReVuzzJS Output</b>. It follows the scene, routing and project you set here.</p>
   </section>
 
@@ -126,7 +127,6 @@
         <option value="gl">OpenGL</option><option value="vulkan">Vulkan</option>
       </select>
     </div>
-    <label class="check" title="With the control window and the output window both showing, each frame of the control window can make the output window miss one. This stops the app waiting for the display when it hands a frame over. Try it if the output window only reaches its frame rate with the control window minimised. It can show a tear line in a fullscreen output window: untick it if it does. Applies after a restart."><input type="checkbox" id="freePresent"> don't wait for the display (experimental)</label>
     <div id="angleNote" class="warn" hidden>Applies after a restart. <button id="relaunch">restart now</button></div>
     <div class="line">
       <button id="reloadPanels" title="Load the panels again">reload panels</button>

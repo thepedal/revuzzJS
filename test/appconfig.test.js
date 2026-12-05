@@ -14,7 +14,8 @@ test('good settings are kept', () => {
   assert.equal(c.httpPort, 8081);
   assert.equal(c.autostart, false);
   assert.equal(c.angle, 'gl');
-  assert.deepEqual(c.output, { display: 42, size: '1920x1080', fullscreen: true, onTop: false, res: '360', autoOpen: true, auto: false, fps: '', geo: '' });
+  assert.deepEqual(c.output, { display: 42, size: '1920x1080', fullscreen: true, onTop: false, res: '360', autoOpen: true, auto: false, fps: '', geo: '', own: true });
+  assert.equal(cleanConfig({ output: { own: false } }).output.own, false);
 });
 
 test('window URLs', () => {
@@ -23,6 +24,7 @@ test('window URLs', () => {
   assert.equal(controlUrl(cleanConfig({ preview: 'full' })), 'http://localhost:8080/?ui=dock');
   assert.equal(outputUrl(c), 'http://localhost:8081/?follow=1&panel=0&res=540');
   assert.equal(outputUrl(cleanConfig(null)), 'http://localhost:8080/?follow=1&panel=0');
+  assert.equal(outputUrl(c, true), 'http://localhost:8081/?out=1&panel=0&res=540');           // in a process of its own
 });
 
 test('holding the frame rate, the frame-rate cap and the geometry detail reach the windows that use them', () => {
@@ -32,10 +34,4 @@ test('holding the frame rate, the frame-rate cap and the geometry detail reach t
   const bad = cleanConfig({ preview: 'huge', output: { fps: '25', geo: '10', auto: 'yes' } });
   assert.equal(bad.preview, 'light');
   assert.deepEqual([bad.output.fps, bad.output.geo, bad.output.auto], ['', '', true]);
-});
-
-test('not waiting for the display is off unless it is switched on', () => {
-  assert.equal(cleanConfig({}).freePresent, false);
-  assert.equal(cleanConfig({ freePresent: 'yes' }).freePresent, false);
-  assert.equal(cleanConfig({ freePresent: true }).freePresent, true);
 });

@@ -57,3 +57,22 @@ test('a taken OSC port is reported too', async () => {
   await assert.rejects(b.start(), /UDP port \d+ is taken/);
   await a.stop();
 });
+
+test('pages on this computer pass each other notes; a page that came through a proxy is left out', async () => {
+  const port = HTTP + 20;
+  const bridge = createBridge({ oscHost: '127.0.0.1', oscPort: OSC + 20, httpPort: port });
+  await bridge.start();
+  const open = async (headers) => { const ws = new WebSocket(`ws://127.0.0.1:${port}/osc`, { headers }); await once(ws, 'open'); ws.got = []; ws.on('message', (d) => ws.got.push(d.toString())); return ws; };
+  const a = await open(), b = await open(), far = await open({ 'x-forwarded-for': '203.0.113.9' });
+  const note = JSON.stringify({ pass: 'perf', data: { want: 1 } });
+  a.send(note);
+  a.send('{"live":1}');                                       // not a note: not passed on
+  a.send(JSON.stringify({ pass: 'perf', data: 'x'.repeat(20000) }));   // too long
+  far.send(JSON.stringify({ pass: 'follow', data: { t: 'zoom', hold: 1 } }));   // not from this computer: not listened to
+  await new Promise((r) => setTimeout(r, 150));
+  assert.deepEqual(b.got, [note]);
+  assert.deepEqual(a.got, []);                                // not back to the page that sent it
+  assert.deepEqual(far.got, []);                              // and nothing is told to the far one
+  for (const ws of [a, b, far]) ws.close();
+  await bridge.stop();
+});

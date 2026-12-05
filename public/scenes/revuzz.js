@@ -121,7 +121,7 @@ async function load() {
 // flowing (or the page is left normally), so if it's still there on the next visit the last start
 // never finished, and the project waits for "try again" instead of taking the page down again.
 // The desktop app's output window keeps its own flag, so the control window's start isn't taken for a stall.
-const GUARD = 'revuzzjs.revuzz.loading' + (new URLSearchParams(location.search).get('follow') === '1' ? '.output' : '');
+const GUARD = 'revuzzjs.revuzz.loading' + (/[?&](follow|out)=1(&|$)/.test(location.search) ? '.output' : '');
 const stuck = localStorage.getItem(GUARD);
 addEventListener('pagehide', () => localStorage.removeItem(GUARD));
 

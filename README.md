@@ -149,11 +149,18 @@ in `package.json` publishes them as a new release.
   **Preview** is for this window's own preview: light (540p, 30 frames a second, the default) leaves
   more of the graphics card to the output window, and while the output window is open it drops to
   360p and 15 frames a second (the readout says "making room"), because one card draws both
-  pictures. With the preview off, the bars and numbers there update five times a second while the
-  output window is open: on two displays, each frame the control window shows can cost the output
-  window one of its own. Holding the frame rate also reacts to frames that come late while the output window's
-  own GPU time looks fine, which is what another window on the same card looks like. The output window follows the scene, routing, presets and project chosen in the control window, and
+  pictures. The output window follows the scene, routing, presets and project chosen in the control window, and
   keeps drawing while it is covered.
+  The output window runs as **a process of its own** (a second copy of the program showing only the
+  picture). Inside one process, every window's frames are handed to the display by one thread that
+  waits for the display each time, so each frame the control window showed cost the output window
+  one or two of its own: 52 frames a second in place of 60 on the laptop this was measured on,
+  whatever the picture cost. The two windows then share nothing but the bridge, which passes the
+  project, scene and routing to the output window as it does to any browser, and the readout and a
+  slider as it moves between pages on this computer. A project dropped onto the panel (and not
+  opened with File > Open) reaches the output window without its images. Untick **in a process of
+  its own** to have the window inside the app as before; the app also falls back to that by itself
+  if the second copy will not start.
 - **Project and scene**, **Layers and parameters**, **Presets**, **Sources**: the page's panel, laid
   out as panes around a preview. Everything works as in the browser, including dropping a `.revuzz`
   project and its files on the window. For a ReVuzz project the layer list shows the picture after
