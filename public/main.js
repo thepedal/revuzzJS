@@ -99,12 +99,13 @@ if (watch) window.revuzzjsWatch = watch; else connect();
 // ---- three.js -----------------------------------------------------------------------------
 const canvas = document.getElementById('gl');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 
 // The picture fills the window, or the preview pane in the control window.
 const viewW = () => (DOCK ? Math.max(1, canvas.clientWidth) : innerWidth);
 const viewH = () => (DOCK ? Math.max(1, canvas.clientHeight) : innerHeight);
+const DPR = Math.min(devicePixelRatio, 2);
 function resize() {
+  renderer.setPixelRatio(DPR);                                // a ReVuzz project sets the canvas to its picture's size while it shows
   renderer.setSize(viewW(), viewH(), false);
   for (const s of SCENES) s.view?.resize(viewW(), viewH());
 }
@@ -129,10 +130,11 @@ const $scene = document.getElementById('scene');
 $scene.replaceChildren(...SCENES.map((s, i) => new Option(`${i + 1}/${SCENES.length} ${s.name}`, s.id)));
 $scene.onchange = () => { setScene(SCENES.findIndex((s) => s.id === $scene.value)); $scene.blur(); };
 
+let aside = false;                                            // the preview is making room for the output window (see stepAside)
 function setScene(i) {
   cur = SCENES[(i % SCENES.length + SCENES.length) % SCENES.length];
   router = cur.router;
-  if (!cur.view) { cur.view = cur.mod.create(renderer); cur.view.resize(viewW(), viewH()); }
+  if (!cur.view) { cur.view = cur.mod.create(renderer); cur.view.resize(viewW(), viewH()); if (aside) cur.mod.info?.setAside?.(true); }
   if (!FOLLOW) localStorage.setItem(SCENE_STORE, cur.id);
   history.replaceState(null, '', '#' + cur.id);
   $scene.value = cur.id;
@@ -140,6 +142,7 @@ function setScene(i) {
   $smooth.checked = router.smooth;
   showSceneInfo();
   buildRoutes();
+  resize();                                                   // the canvas back to the window's size after a project had it
 }
 
 // ---- scene info (the ReVuzz scene: which project loaded, and what was left out) ---------------
@@ -870,6 +873,7 @@ const OUTPUT = QUERY.get('follow') === '1';                   // the desktop app
 const $perf = document.getElementById('perf'), $perfHud = document.getElementById('perfHud');
 const frames = new FrameStats();
 let perfOn = DOCK || (!FOLLOW && localStorage.getItem(PERF_STORE) === '1');
+let pageMs;                                                   // this page's own work for a frame (script and draw calls), smoothed
 let gpuTimer;                                                 // made when first needed; null: this browser has none
 let wantedAt = -Infinity, outReport = null;
 const perfChannel = (DOCK || OUTPUT) && typeof BroadcastChannel === 'function' ? new BroadcastChannel('revuzzjs.perf') : null;
@@ -878,7 +882,18 @@ if (perfChannel) perfChannel.onmessage = (e) => {
   if (OUTPUT && m?.want) wantedAt = performance.now();        // the control window is looking
   else if (DOCK && m?.report) outReport = { ...m.report, at: performance.now() };
 };
-const timing = () => perfOn || performance.now() - wantedAt < 5000;
+// ?aside=1 (the control window's light preview): while the output window is drawing, the preview
+// takes a small share of the graphics card (360p, 15 frames a second). One card draws both
+// pictures, and the output window's is the one that counts.
+const ASIDE = DOCK && QUERY.get('aside') === '1', ASIDE_FPS = 15;
+let outLive = false;                                          // control window: the output window is drawing
+function stepAside(on) {
+  if (on === aside) return;
+  aside = on;
+  cur.mod.info?.setAside?.(on);
+  frames.reset();
+}
+const timing = () => perfOn || !!cur.mod.info?.wantsTimer || performance.now() - wantedAt < 5000;
 function setPerf(on) {
   perfOn = on;
   if (!FOLLOW) localStorage.setItem(PERF_STORE, on ? '1' : '0');   // the output window's is for now only: OBS is looking at it
@@ -891,9 +906,17 @@ function perfReport() {
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   return { frame: frames.read(), scene: cur.id,
     gpu: t ? t.total : gpuTimer?.ms('frame'), width: t?.width ?? size.x, height: t?.height ?? size.y,
+    geometry: t?.geometry ?? null, auto: t?.auto ?? null, aside, page: pageMs,
     layers: t ? t.layers.map((l) => ({ name: l.name, ms: l.ms })) : null };
 }
-const gpuText = (r) => (r.gpu === undefined ? '' : ` · GPU ${msText(r.gpu)}`) + ` at ${r.width}×${r.height}`;
+// "GPU 9.8 ms at 1280×720", with "auto 70%" while the detail is being held down and the geometry's own size if it has one.
+const gpuText = (r) => (r.gpu === undefined ? '' : ` · GPU ${msText(r.gpu)}`) + ` at ${r.width}×${r.height}`
+  + (r.auto !== null && r.auto !== undefined && r.auto < 1 ? ` (auto ${Math.round(r.auto * 100)}%)` : '')
+  + (r.geometry ? `, geometry ${r.geometry[0]}×${r.geometry[1]}` : '')
+  + (r.aside ? ' (making room)' : '');
+// Where a slow window's time is not going: "page 0.8 ms · display 16.7 ms" under GPU times that fit
+// says the wait is for the display or the window manager, not for anything drawn here.
+const whereText = (r) => (isSlow(r) && r.page !== undefined ? `\n        page ${msText(r.page)} · display ${msText(r.frame.refresh)}` : '');
 const lineOf = (r) => frameText(r.frame) + (r.frame.fps ? gpuText(r) : '');
 // Slow: frames are being missed, or the graphics card needs most of a frame's time.
 const isSlow = (r) => r.frame.dropped > 2 || (r.gpu !== undefined && r.frame.refresh > 0 && r.gpu > 0.8 * r.frame.refresh);
@@ -903,12 +926,14 @@ function showPerf() {
   if (OUTPUT && timing()) perfChannel?.postMessage({ report: perfReport() });
   if (DOCK) perfChannel?.postMessage({ want: 1 });
   if (!perfOn) return;
-  const mine = perfReport();
   const out = DOCK && outReport && performance.now() - outReport.at < 3000 ? outReport : null;
+  outLive = !!out && out.frame.fps > 0;
+  if (ASIDE) stepAside(outLive);
+  const mine = perfReport();
   const lines = DOCK
     // Two short lines a window: the control window's column is narrow.
     ? [['preview', preview ? mine : null, 'off'], ['output ', out, 'window closed']].map(([name, r, none]) => ({ slow: !!r && isSlow(r),
-      text: `${name} ${r ? frameText(r.frame) + (r.frame.fps ? `\n        ${gpuText(r).replace(/^ (· )?/, '')}` : '') : none}` }))
+      text: `${name} ${r ? frameText(r.frame) + (r.frame.fps ? `\n        ${gpuText(r).replace(/^ (· )?/, '')}${whereText(r)}` : '') : none}` }))
     : [{ text: lineOf(mine), slow: isSlow(mine) }];
   // Layer times: the output window's where there is one (it is the picture that counts), else this page's.
   const from = out?.layers && out.scene === cur.id ? out : mine;
@@ -939,8 +964,30 @@ setScene(SCENES.indexOf(cur));
 resize();
 const t0 = performance.now();
 let last = t0, panelTick = 0;
-renderer.setAnimationLoop(() => {
+// ?fps=30 (or any rate below the display's): draw at most that many frames a second. The display
+// still calls 60 or 144 times; the calls that come too soon are passed over.
+const FPS_CAP = Number(QUERY.get('fps')) > 0 ? Math.min(240, Number(QUERY.get('fps'))) : 0;
+let due = 0;                                                  // when the next frame may be drawn
+// The control window while the output window draws: every frame it puts on its own display can
+// cost the output window one of its frames (two displays, one clock in the browser), so it asks for
+// few. The light preview at 15 a second; with the preview off, the bars and numbers at 5.
+const QUIET_PANEL_MS = 200;
+const quietWait = () => (!DOCK || !outLive ? 0 : !preview ? QUIET_PANEL_MS : aside ? 1000 / ASIDE_FPS : 0);
+function tick() {
+  frame();
+  const wait = quietWait();
+  // Not asking the display at all between frames: a call passed over still wakes the window.
+  if (wait) setTimeout(() => requestAnimationFrame(tick), Math.max(0, wait - 8));
+  else requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+function frame() {
   const now = performance.now();
+  const quiet = quietWait() > 0, cap = quiet ? 0 : FPS_CAP;
+  if (cap) {
+    if (now < due - 3) { watch?.tick(); return; }             // 3 ms: a display's frames don't arrive to the millisecond
+    due = now - due > 2000 / cap ? now + 1000 / cap : due + 1000 / cap;   // keep the beat, unless it was lost
+  }
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   watch?.tick();                                              // the datagrams whose moment in the sound has come
@@ -956,8 +1003,10 @@ renderer.setAnimationLoop(() => {
     cur.view.render(shown, ctx, router);
     if (ctx.stale && !cur.marksStale) drawStaleMarker();
     gpu?.poll();                                              // closes what is open, and takes in earlier frames' times
-  }
+  } else cur.view.idle?.();
   if (sourcesGrew) takeInSources();
   if (learning) stepLearning(now);
-  if ((panelTick = (panelTick + 1) % 3) === 0 && panelShown()) updatePanel(shown);   // ~20 Hz is plenty for text
-});
+  if ((quiet || (panelTick = (panelTick + 1) % 3) === 0) && panelShown()) updatePanel(shown);   // ~20 Hz is plenty for text
+  const took = performance.now() - now;
+  pageMs = pageMs === undefined ? took : pageMs + 0.1 * (took - pageMs);
+}

@@ -124,3 +124,85 @@ export function frameText(r) {
     (r.dropped ? ` · ${r.dropped} missed` : '');
 }
 export const msText = (ms) => (ms === undefined || ms === null ? '' : ms >= 10 ? `${ms.toFixed(0)} ms` : `${ms.toFixed(1)} ms`);
+
+// Holding the frame rate by drawing fewer pixels. Every frame it is told how the last one went, and
+// it answers with the scale to draw at: 1 is the detail asked for, less is each side that much shorter.
+//
+//   const governor = new DetailGovernor({ budget: 1000 / 60 });
+//   const scale = governor.sample(now, gpuMs, frameMs);   // gpuMs: undefined where there is no GPU timer
+//
+// With GPU times it knows how much room there is, and goes straight to the scale that should fill
+// most of a frame's time (cost goes with the pixel count, the square of the scale). Without them it
+// only sees frames arriving late, so it steps down while they are, and now and then tries a step back
+// up, waiting longer each time that turns out to be too much.
+export class DetailGovernor {
+  constructor({ budget = 1000 / 60, min = 0.35, every = 1000, settle = 700 } = {}) {
+    Object.assign(this, { budget, min, every, settle });
+    this.scale = 1;
+    this.since = null; this.n = 0; this.gpuSum = 0; this.gpuN = 0; this.frameSum = 0;
+    this.quietUntil = 0;                 // readings before this are from before the last change
+    this.probeWait = 4000; this.nextProbe = null; this.probedFrom = null;
+    // The way down so far, [{ scale, frame }], and what follows when it turns out not to help:
+    // trouble is left alone until restUntil (longer each time), unless frames get clearly worse than restFrame.
+    this.trail = []; this.restFor = 30000; this.restUntil = 0; this.restFrame = Infinity;
+  }
+
+  // The most detail on the way down whose frames were about as quick as they are now, once the
+  // pixels have been halved below it (or the floor reached) for nothing: undefined while going
+  // down is still buying something. With vsync a frame is late or it isn't, so one step may show
+  // nothing; half the pixels showing nothing means the picture's size is not what frames wait for
+  // (the display, the window manager, another program, a card that slows down when it has less to do).
+  knee(frame) {
+    const best = this.trail.find((t) => t.frame <= 1.07 * frame);
+    if (!best || best.scale <= this.scale) return undefined;
+    return this.scale <= 0.72 * best.scale || this.scale === this.min ? best.scale : undefined;
+  }
+
+  sample(now, gpuMs, frameMs) {
+    if (now < this.quietUntil) { this.since = null; return this.scale; }
+    if (this.since === null) { this.since = now; this.n = this.gpuSum = this.gpuN = this.frameSum = 0; }
+    this.n++; this.frameSum += frameMs;
+    if (gpuMs !== undefined) { this.gpuSum += gpuMs; this.gpuN++; }
+    if (now - this.since < this.every || this.n < 5) return this.scale;
+    const gpu = this.gpuN ? this.gpuSum / this.gpuN : undefined, frame = this.frameSum / this.n;
+    this.since = null;
+    let next = this.scale;
+    const load = gpu === undefined ? undefined : gpu / this.budget;
+    const heavy = load > 0.9, late = frame > 1.12 * this.budget, probed = this.probedFrom;
+    this.probedFrom = null;
+    const resting = now < this.restUntil && frame < 1.25 * this.restFrame;
+    if ((heavy || late) && !resting) {
+      if (probed !== null) {
+        // Trouble right after a step up: that step was too much, so wait twice as long before the next.
+        next = probed; this.probeWait = Math.min(60000, this.probeWait * 2);
+      } else {
+        if (this.trail.at(-1)?.scale !== this.scale) this.trail.push({ scale: this.scale, frame });
+        const knee = this.knee(frame);
+        if (knee !== undefined) {
+          next = knee; this.trail = [];
+          this.restUntil = now + this.restFor; this.restFor = Math.min(600000, this.restFor * 2); this.restFrame = frame;
+        } else next = this.scale * (heavy ? Math.max(0.7, Math.sqrt(0.8 / load)) : 0.85);
+      }
+      // Late with a GPU time that fits, or none to go by: the way back up is by trial, not by GPU time.
+      if (!heavy || probed !== null) this.nextProbe = now + this.probeWait;
+    } else if (!heavy && !late && this.scale < 1) {
+      if (probed !== null) this.trail = [];                   // a step up that held: the way down is history
+      // Back up. With GPU times and no trouble on the way down, straight to what they say fits;
+      // otherwise a step at a time, now and then.
+      if (load !== undefined && this.nextProbe === null) { if (load < 0.55) next = this.scale * Math.min(1.2, Math.sqrt(0.75 / load)); }
+      else if (load === undefined || load < 0.8) {
+        this.nextProbe ??= now + this.probeWait;
+        if (now >= this.nextProbe) {
+          this.probedFrom = this.scale; this.nextProbe = now + this.probeWait;
+          next = this.scale * (load === undefined ? 1.1 : Math.min(1.1, Math.sqrt(0.88 / load)));
+        }
+      }
+    }
+    next = Math.min(1, Math.max(this.min, next));
+    // A change too small to be worth new buffers, unless it reaches one of the ends.
+    if (next !== 1 && next !== this.min && Math.abs(next - this.scale) / this.scale < 0.04) { this.probedFrom = null; return this.scale; }
+    if (next !== this.scale) { this.scale = next; this.quietUntil = now + this.settle; }
+    if (this.scale === 1 && this.probedFrom === null) { this.trail = []; if (gpu !== undefined) this.nextProbe = null; }
+    return this.scale;
+  }
+}

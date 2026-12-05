@@ -115,6 +115,13 @@ request and every push to `main` also builds both on GitHub: open the run under 
 app** and download **ReVuzzJS-windows** from its Artifacts. A push to `main` that changes the version
 in `package.json` publishes them as a new release.
 
+- **Getting started**: the four things a moving picture needs, each ticked once it is in place: the
+  bridge listening, OSC arriving, a project open, the output window open. A step that is missing
+  says what to do about it, with the port ReBuzz should send to, or whether OSC came earlier and
+  has stopped. **Play test signal** sends the bridge what ReBuzz would (a 128 bpm beat, one tap
+  named `master`, the transport and two params, the same as `npm run fake`), so the app can be
+  tried, and a project routed, with no ReBuzz running. Stop it before ReBuzz plays. **hide** puts
+  the pane away; **View > Getting Started** brings it back.
 - **Project** and the **File** menu: open and save ReVuzz projects as files on disk. See
   [Project files](#project-files).
 - **Bridge**: Start/Stop, the OSC and page ports, packets per second, who is sending, and the page's
@@ -136,7 +143,16 @@ in `package.json` publishes them as a new release.
   made by hand shows here too.
 - **Output window**: only the picture, titled `ReVuzzJS Output` for an OBS Window Capture. Pick the
   monitor, the window size, fullscreen (`F11`, `Esc` leaves), and how much detail a ReVuzz project is
-  drawn with. It follows the scene, routing, presets and project chosen in the control window, and
+  drawn with: **Project detail** for the whole picture, **Geometry detail** for a 3D project's
+  geometry layers alone, **Frame rate** for a limit of 60 or 30, and **lower the detail to hold the
+  frame rate** to have the app pick the detail itself (see [ReVuzz projects](#revuzz-projects)).
+  **Preview** is for this window's own preview: light (540p, 30 frames a second, the default) leaves
+  more of the graphics card to the output window, and while the output window is open it drops to
+  360p and 15 frames a second (the readout says "making room"), because one card draws both
+  pictures. With the preview off, the bars and numbers there update five times a second while the
+  output window is open: on two displays, each frame the control window shows can cost the output
+  window one of its own. Holding the frame rate also reacts to frames that come late while the output window's
+  own GPU time looks fine, which is what another window on the same card looks like. The output window follows the scene, routing, presets and project chosen in the control window, and
   keeps drawing while it is covered.
 - **Project and scene**, **Layers and parameters**, **Presets**, **Sources**: the page's panel, laid
   out as panes around a preview. Everything works as in the browser, including dropping a `.revuzz`
@@ -435,6 +451,15 @@ Starting a project:
   raymarchers can take several seconds each on Windows.
 - The picture is drawn at 1280×720's worth of pixels and scaled to the window. `?res=1080` (a height)
   or `?res=full` changes that, e.g. `http://localhost:8080/?res=1080#revuzz`.
+- `?auto=1` holds the frame rate: while frames would come late the project is drawn with fewer
+  pixels (down to about a third of each side), and with more again when there is room. It goes by
+  the graphics card's own times where the browser gives them, and by late frames where it doesn't.
+  The readout (`I`) shows the size in use. A layer with feedback starts its trails afresh when the
+  size changes.
+- `?geo=50` (or 75) draws the geometry layers at that percentage of the picture's size. In a 3D
+  project the raymarched geometry is usually most of a frame; lights, text and effects keep the
+  full detail, and the edges of shapes get coarser.
+- `?fps=30` draws at most that many frames a second, in any scene.
 - If a project doesn't finish starting (the tab froze or was killed), it's put on hold on the next
   visit, with a "try again" button, so the other scenes stay reachable.
 - A second after the first frames the renderer measures every layer's output. "why?" lists the result:
@@ -501,7 +526,8 @@ the top are dimmed when no `/rebuzz/song` data is arriving.
   timeline, the viewer's playback, and the sender page that captures and encodes the sound.
 - `public/vendor/opus-decoder.min.js`: [opus-decoder](https://github.com/eshaz/wasm-audio-decoders) 0.7.12
   (MIT; libopus, BSD), the viewer's Opus decoder.
-- `tools/fake-rebuzz.js`: test sender.
+- `lib/testsignal.js`: the stand-in for ReBuzz's OSC. `tools/fake-rebuzz.js` (`npm run fake`) and the app's **Play test signal** run it.
+- `app/guide.js`: the steps of the control window's Getting started pane, without DOM code.
 - `npm test`: decoder, routing, preset, ReVuzz loader and ReVuzz mapping tests.
 - `deploy/mediamtx/`: config and setup script for streaming to remote viewers through MediaMTX.
 - `deploy/watch/`: config, setup script and relay (`relay.mjs`) for `/watch` viewers over the internet.

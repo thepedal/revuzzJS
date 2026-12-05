@@ -4,12 +4,18 @@
 export const SIZES = ['1280x720', '1920x1080', '2560x1440', '3840x2160', '960x540', '1080x1080', '1080x1920'];
 export const RES = ['', '360', '540', '720', '1080', 'full'];       // '' = the page's default (720p's worth of pixels)
 export const ANGLES = ['default', 'd3d11', 'gl', 'vulkan'];
+export const FPS = ['', '60', '30'];                                  // '' = the display's own rate
+export const GEO = ['', '75', '50'];                                  // geometry layers' size, % of the picture's ('' = the same)
+export const PREVIEWS = ['light', 'full'];                            // the control window's preview: 540p at 30 fps, or as the page draws
 
 export const DEFAULT_CONFIG = {
   oscHost: '0.0.0.0', oscPort: 9000, httpPort: 8080,
   autostart: true,
+  guide: true,          // show "Getting started" in the control window
   angle: 'default',
-  output: { display: 0, size: '1280x720', fullscreen: false, onTop: false, res: '', autoOpen: false },
+  freePresent: false,     // frames are handed to Windows without waiting for the display (see app/main.js)
+  output: { display: 0, size: '1280x720', fullscreen: false, onTop: false, res: '', autoOpen: false, auto: false, fps: '', geo: '' },
+  preview: 'light',
   project: '',          // the .revuzz file that is open, if it was opened from disk
   recent: [],           // project files, newest first
   libraryDirs: [],      // folders searched for shaders and images a project's own folder doesn't hold
@@ -27,14 +33,18 @@ export function cleanConfig(c) {
     oscPort: port(c?.oscPort, d.oscPort),
     httpPort: port(c?.httpPort, d.httpPort),
     autostart: typeof c?.autostart === 'boolean' ? c.autostart : d.autostart,
+    guide: typeof c?.guide === 'boolean' ? c.guide : d.guide,
     angle: pick(c?.angle, ANGLES, d.angle),
+    freePresent: typeof c?.freePresent === 'boolean' ? c.freePresent : d.freePresent,
     output: {
       display: Number.isFinite(Number(o.display)) ? Number(o.display) : d.output.display,
       size: pick(o.size, SIZES, d.output.size),
       fullscreen: !!o.fullscreen, onTop: !!o.onTop,
       res: pick(String(o.res ?? ''), RES, ''),
       autoOpen: !!o.autoOpen,
+      auto: !!o.auto, fps: pick(String(o.fps ?? ''), FPS, ''), geo: pick(String(o.geo ?? ''), GEO, ''),
     },
+    preview: pick(c?.preview, PREVIEWS, d.preview),
     project: typeof c?.project === 'string' && c.project.length < 1000 ? c.project : '',
     recent: paths(c?.recent, 10),
     libraryDirs: paths(c?.libraryDirs, 20),
@@ -46,5 +56,9 @@ export function cleanConfig(c) {
   return cfg;
 }
 
-export const controlUrl = (c) => `http://localhost:${c.httpPort}/?ui=dock`;
-export const outputUrl = (c) => `http://localhost:${c.httpPort}/?follow=1&panel=0${c.output.res ? `&res=${c.output.res}` : ''}`;
+// The geometry's size changes the look, so the preview takes the output window's; holding the frame
+// rate and the rate itself are the output window's own.
+const geo = (c) => (c.output.geo ? `&geo=${c.output.geo}` : '');
+export const controlUrl = (c) => `http://localhost:${c.httpPort}/?ui=dock${c.preview === 'light' ? '&res=540&fps=30&aside=1' : ''}${geo(c)}`;
+export const outputUrl = (c) => `http://localhost:${c.httpPort}/?follow=1&panel=0${c.output.res ? `&res=${c.output.res}` : ''}` +
+  `${c.output.auto ? '&auto=1' : ''}${c.output.fps ? `&fps=${c.output.fps}` : ''}${geo(c)}`;
